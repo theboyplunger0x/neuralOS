@@ -77,6 +77,14 @@ export class CoordSource implements DataSource {
     return true
   }
 
+  createThread(title?: string) {
+    return this.send('thread.create', { title })
+  }
+
+  renameThread(thread_id: string, title: string) {
+    return this.send('thread.rename', { thread_id, title }, thread_id)
+  }
+
   react(message_id: string, emoji: string) {
     return this.send('chat.react', { message_id, emoji })
   }

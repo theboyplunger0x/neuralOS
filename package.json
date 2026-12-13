@@ -1,0 +1,26 @@
+{
+  "name": "neural-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build": "npm --prefix ui run build",
+    "desktop": "electron .",
+    "package:mac": "npm run build && node desktop/package.mjs"
+  },
+  "dependencies": {
+    "@vercel/board": "0.80.0",
+    "http-proxy": "1.18.1",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.7.0"
+  },
+  "overrides": {
+    "@vercel/cli-config": {
+      "zod": "4.6.6"
+    }
+  }
+}

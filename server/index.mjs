@@ -6,6 +6,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { openDb } from './db.mjs'
+import { openTaskBoard } from './board.mjs'
+import { buildHistory, coordinatorPrompt, stateSummary } from './context.mjs'
+import { INTENT_PROMPT, WatchMatcher, describeReport, labelEs, parseIntent, visibleIn } from './orchestrator.mjs'
 
 const HOST = process.env.HOST || '127.0.0.1'
 // 8787 (spec) es de otro proyecto en este host (longtail): neuralOS usa 8797. Público vía Tailscale Funnel → 8797.
@@ -14,10 +17,12 @@ const OLLAMA_URL = (process.env.OLLAMA_URL || 'http://100.116.98.70:11434').repl
 const MODEL = process.env.OLLAMA_MODEL || 'qwen3.5:2b'
 if (/qwen3\.5:4b/.test(MODEL)) throw new Error('qwen3.5:4b no: la Mac no lo banca. Usá qwen3.5:2b.')
 const OFFLINE_MS = 15_000 // heartbeat del APK cada 5 s
-const DATA = join(dirname(fileURLToPath(import.meta.url)), 'data')
-const db = openDb(join(DATA, 'neuralos.db'))
+const NO_SIGNAL_MS = 10_000 // reportes ~1/s: 10 s sin reporte = sin señal
+const DATA = process.env.NEURAL_DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), 'data')
+const db = openDb(process.env.NEURALOS_DB || join(DATA, 'neuralos.db'))
+const taskBoard = openTaskBoard(process.env.NEURALOS_DB ? process.env.NEURALOS_DB + '.board' : join(DATA, 'board'))
 
-const AVATARS = ['🔵', '🟣', '🟢', '🟠', '🟡', '🔴', '⚪', '🟤']
+const AVATARS = Array.from({ length: 8 }, (_, index) => `robot:${index}`)
 /** Calibración del lugar (§7). Al UI solo se manda lo de cámaras registradas: vacío hasta que se registre un celu. */
 const MAP_CONFIG = {
   zones: { A: 'puerta', B: 'mesa izquierda', C: 'escenario', D: 'mesa derecha' },
@@ -54,12 +59,16 @@ function persist(e) {
 
 /* ───────── miembros ───────── */
 
-const HUMAN = { id: 'fior', name: 'Fior', avatar: '👤', kind: 'human', status: 'online', battery: null }
-const BOT = { id: 'neuralos', name: 'neuralos', avatar: '🧠', kind: 'bot', status: 'online', battery: null }
+const HUMAN = { id: 'fior', name: 'Fior', avatar: 'robot:human', kind: 'human', status: 'online', battery: null }
+const BOT = { id: 'neuralos', name: 'Neural', avatar: 'robot:coordinator', kind: 'bot', status: 'online', battery: null }
 
 function nodeMember(n) {
   const alive = n.seen && now() - n.seen < OFFLINE_MS
-  return { id: n.name, name: n.name, avatar: n.avatar, kind: 'node', status: alive ? (n.observing ? 'looking' : 'online') : 'offline', battery: n.battery ?? null, last_seen: n.seen || 0 }
+  // Vivo (heartbeat) pero sin reportes en NO_SIGNAL_MS → 'stale' ("sin señal").
+  const r = reports.get(n.name)
+  const lastReport = r?.received_ms ?? 0
+  const stale = alive && now() - Math.max(lastReport, n.registered_at ?? 0) > NO_SIGNAL_MS
+  return { id: n.name, name: n.device || n.name, avatar: n.avatar, kind: 'node', status: !alive ? 'offline' : stale ? 'stale' : n.observing ? 'looking' : 'online', battery: n.battery ?? null, last_seen: n.seen || 0, last_report: lastReport || null }
 }
 
 function members() {
@@ -81,6 +90,7 @@ function registerNode(node_id, device) {
   }
   n.device = device
   n.token = randomBytes(32).toString('base64url')
+  n.registered_at = now() // gracia de 10 s antes de marcar 'sin señal'
   n.seen = now()
   db.nodeSeen(node_id, device, n.seen, false)
   db.logEvent(env('node.register', { node_id, name: n.name, device }))
@@ -116,7 +126,7 @@ function placeMap() {
 }
 
 function snapshot() {
-  return env('ui.snapshot', { members: members(), threads: db.threads(), map: placeMap(), reports: Object.fromEntries(reports), reactions: db.reactions() })
+  return env('ui.snapshot', { members: members(), threads: db.threads(), map: placeMap(), reports: Object.fromEntries(reports), reactions: db.reactions(), watches: db.watches() })
 }
 
 function onUiMessage(raw) {
@@ -127,6 +137,8 @@ function onUiMessage(raw) {
     return
   }
   if (e?.type === 'chat.react') return onReact(e.payload)
+  if (e?.type === 'thread.create') return createThread(e.payload)
+  if (e?.type === 'thread.rename') return renameThread(e.payload)
   if (e?.type !== 'chat.post' || typeof e.payload?.text !== 'string') return
   const text = e.payload.text.trim().slice(0, 4000)
   if (!text) return
@@ -136,9 +148,39 @@ function onUiMessage(raw) {
   const ev = env('chat.message', m, { from: 'ui', thread_id })
   persist(ev)
   broadcast(ev)
-  // En el canal hace falta @neuralos; dentro de un hilo con neuralos, responde siempre.
-  const withBot = prev && prev.some((x) => x.author_id === 'neuralos' || x.mentions.includes('neuralos'))
-  if (/@neuralos\b/i.test(text) || withBot) void reply(thread_id)
+  // Título por defecto = lo primero que escribe el usuario (hilos creados con "Nuevo hilo").
+  if (prev && !db.thread(thread_id)?.title) {
+    db.setTitle(thread_id, text.replace(/@neuralos\s*/i, '').slice(0, 80) || text.slice(0, 80))
+    broadcast(env('thread.update', threadMeta(thread_id), { thread_id }))
+  }
+  // En el canal hace falta @neuralos; en un hilo nuevo o con neuralos, responde siempre.
+  const withBot = prev && (prev.length === 0 || prev.some((x) => x.author_id === 'neuralos' || x.mentions.includes('neuralos')))
+  if (/@neuralos\b/i.test(text) || withBot) void handleBot(thread_id, text)
+}
+
+const threadMeta = (id) => {
+  const t = db.thread(id)
+  return { thread_id: t.thread_id, title: t.title, created_ts: t.created_ts, ...(t.label ? { label: t.label } : {}) }
+}
+
+/** ui → coord `thread.create` { title? }: hilo vacío (título '' = se completa con el primer mensaje). */
+function createThread(p) {
+  const thread_id = uid('th')
+  db.createThread(thread_id, typeof p?.title === 'string' ? p.title.trim().slice(0, 80) : '', now())
+  const ev = env('thread.update', threadMeta(thread_id), { thread_id })
+  db.logEvent(ev)
+  broadcast(ev)
+}
+
+/** ui → coord `thread.rename` { thread_id, title } */
+function renameThread(p) {
+  if (typeof p?.thread_id !== 'string' || typeof p?.title !== 'string' || !db.hasThread(p.thread_id)) return
+  const title = p.title.trim().slice(0, 80)
+  if (!title) return
+  db.setTitle(p.thread_id, title)
+  const ev = env('thread.update', threadMeta(p.thread_id), { thread_id: p.thread_id })
+  db.logEvent(ev)
+  broadcast(ev)
 }
 
 /** ui → coord `chat.react` { message_id, emoji }: alterna la reacción de Fior y la persiste. */
@@ -154,29 +196,17 @@ const mentions = (t) => [...t.matchAll(/@(\w+)/g)].map((x) => x[1])
 
 /* ───────── Ollama ───────── */
 
-function systemPrompt() {
-  const cams = members()
-    .filter((m) => m.kind === 'node')
-    .map((m) => {
-      const r = reports.get(m.name)
-      const fresh = r && now() - r.received_ms < 30_000
-      const seen = fresh ? [...new Set(r.objects.map((o) => o.label))].slice(0, 6).join(', ') || 'nada' : 'sin datos'
-      const zones = (MAP_CONFIG.cameras[m.name]?.sees ?? []).map((s) => MAP_CONFIG.zones[s.zone]).join(' y ')
-      return `${m.name}: ${m.status}${zones ? `, cubre ${zones}` : ''}, ve: ${seen}`
-    })
-    .join('\n') || '(ningún celular registrado todavía)'
-  return `Sos neuralos, el bot de neuralOS: celulares viejos como cámaras en una red local sin internet.
-Respondé en español rioplatense (voseo), en 1 o 2 oraciones. Usá solo estos datos; si no sabés, decilo.
-Cámaras:
-${cams}`
+/** System prompt por hilo: rol de coordinador + resumen corto del estado (nodos, reportes, vigilancias de ESTE hilo). */
+function systemPrompt(thread_id) {
+  const zones = Object.fromEntries(Object.entries(MAP_CONFIG.cameras).map(([c, v]) => [c, v.sees.map((x) => MAP_CONFIG.zones[x.zone]).join(' y ')]))
+  const nodes = nodeList()
+  return coordinatorPrompt(nodes.map((n) => n.name), stateSummary({ nodes, reports: Object.fromEntries(reports), watches: db.watches(), thread_id, now: now(), zones }))
 }
 
-async function reply(thread_id) {
-  const msg = { message_id: uid('m'), thread_id, author_id: 'neuralos', text: 'pensando…', mentions: [], attachments: [], meta: { pending: true } }
-  broadcast(env('chat.message', msg, { thread_id }))
-  const history = db.messages(thread_id).slice(-8).map((m) =>
-    m.author_id === 'neuralos' ? { role: 'assistant', content: m.text } : { role: 'user', content: m.text },
-  )
+/** Respuesta de neuralos con Ollama (streaming). `extra`: contexto extra al system prompt; `fallback`: texto si Ollama falla. */
+async function reply(thread_id, { msg = pending(thread_id), extra = '', fallback = null } = {}) {
+  const names = Object.fromEntries(members().map((m) => [m.id, m.name]))
+  const history = buildHistory(db.messages(thread_id), { thread_id, names, skip: msg.message_id })
   const t0 = now()
   let ttft = 0
   let text = ''
@@ -187,7 +217,7 @@ async function reply(thread_id) {
     const res = await fetch(`${OLLAMA_URL}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, stream: true, think: false, keep_alive: -1, options: { temperature: 0.3, num_predict: 200 }, messages: [{ role: 'system', content: systemPrompt() }, ...history] }),
+      body: JSON.stringify({ model: MODEL, stream: true, think: false, keep_alive: -1, options: { temperature: 0.3, num_predict: 200 }, messages: [{ role: 'system', content: systemPrompt(thread_id) + extra }, ...history] }),
       signal: ctrl.signal,
     })
     if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`)
@@ -220,15 +250,188 @@ async function reply(thread_id) {
     const total = now() - t0
     persist(env('chat.message', { ...msg, text: text.trim(), mentions: mentions(text), meta: { latency_ms: total, ttft_ms: ttft } }, { thread_id }))
     broadcast(env('chat.message', { ...msg, text: text.trim(), mentions: mentions(text), meta: { latency_ms: total, ttft_ms: ttft } }, { thread_id }))
+    Object.assign(harness, { last_ttft_ms: ttft, last_total_ms: total, last_ok_ts: now(), last_error: null })
     console.log(`[ollama] ${MODEL} ttft=${ttft}ms total=${total}ms`)
   } catch (err) {
     const why = ctrl.signal.aborted ? String(ctrl.signal.reason?.message ?? ctrl.signal.reason) : String(err?.message ?? err)
+    Object.assign(harness, { last_error: why, last_error_ts: now() })
     console.warn('[ollama] error:', why)
-    const ev = env('chat.message', { ...msg, text: `⚠️ No pude responder: ${why}${text ? `\n\n(parcial) ${text}` : ''}`, meta: { error: true } }, { thread_id })
+    if (fallback) return say(thread_id, 'neuralos', fallback, { fallback: true }, msg.message_id)
+    const ev = env('chat.message', { ...msg, text: `No pude responder: ${why}${text ? `\n\n(parcial) ${text}` : ''}`, meta: { error: true } }, { thread_id })
     persist(ev)
     broadcast(ev)
   } finally {
     clearTimeout(timer)
+  }
+}
+
+/* ───────── orquestación: vigilancias y preguntas a los nodos (docs/specs.md §11) ───────── */
+
+const matcher = new WatchMatcher()
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const nodeName = (id) => members().find((m) => m.id === id)?.name ?? id
+
+function pending(thread_id) {
+  const msg = { message_id: uid('m'), thread_id, author_id: 'neuralos', text: 'pensando…', mentions: [], attachments: [], meta: { pending: true } }
+  broadcast(env('chat.message', msg, { thread_id }))
+  return msg
+}
+
+/** Mensaje persistido + en vivo. `message_id` para reemplazar uno existente (ej. el 'pensando…'). */
+function say(thread_id, author_id, text, meta = {}, message_id = uid('m')) {
+  const ev = env('chat.message', { message_id, thread_id, author_id, text, mentions: mentions(text), attachments: [], meta }, { thread_id, from: author_id.startsWith('cam') ? `node:${author_id}` : 'coord' })
+  persist(ev)
+  broadcast(ev)
+  return ev.payload
+}
+
+function label(thread_id, l) {
+  const ev = env('thread.label', { thread_id, label: l }, { thread_id })
+  persist(ev)
+  broadcast(ev)
+}
+
+async function llmIntent(text) {
+  const res = await fetch(`${OLLAMA_URL}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: MODEL, stream: false, think: false, format: 'json', keep_alive: -1, options: { temperature: 0, num_predict: 40 }, messages: [{ role: 'system', content: INTENT_PROMPT }, { role: 'user', content: text }] }),
+    signal: AbortSignal.timeout(5000),
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()).message?.content ?? ''
+}
+
+/** Cada pedido al bot es una tarea del Board local (de Marc): se completa con la última respuesta de neuralOS. */
+async function handleBot(thread_id, text) {
+  const task = await taskBoard.start(thread_id, uid('request'), text).catch((err) => {
+    console.error('[board] no pude crear la tarea:', err.message)
+    return null
+  })
+  try {
+    await runBot(thread_id, text)
+    const last = db.messages(thread_id).filter((m) => m.author_id === 'neuralos').at(-1)
+    if (last?.meta?.error) await task?.fail(last.text)
+    else await task?.complete(last?.text ?? 'ok')
+  } catch (err) {
+    console.error('[bot] error:', err)
+    await task?.fail(String(err?.message ?? err)).catch(() => {})
+  }
+  broadcast(env('board.changed', { thread_id }, { thread_id }))
+}
+
+async function runBot(thread_id, text) {
+  const msg = pending(thread_id)
+  const t0 = now()
+  const it = await parseIntent(text, llmIntent, 5000, { hasNodes: nodeList().some((c) => c.status !== 'offline') })
+  harness.last_intent = { ...it, ms: now() - t0, ts: now() }
+  console.log(`[intent] ${it.intent} ${it.label ?? '-'} (${it.source}, ${now() - t0} ms) ← ${JSON.stringify(text.slice(0, 80))}`)
+  db.logEvent(env('intent', { thread_id, text, ...it, ms: now() - t0 }, { thread_id }))
+  if (it.intent === 'watch') return createWatch(thread_id, it.label, msg)
+  if (it.intent === 'ask') return askNodes(thread_id, text, it.label, msg)
+  return reply(thread_id, { msg })
+}
+
+const nodeList = () => members().filter((m) => m.kind === 'node')
+
+/** Crea (o reutiliza) la vigilancia y la muestra en el hilo. `msg`: 'pensando…' a reemplazar; `auto`: vino de una búsqueda. */
+async function createWatch(thread_id, lbl, msg = null, { auto = false } = {}) {
+  let w = db.watches().find((x) => x.thread_id === thread_id && x.label === lbl && x.state === 'active')
+  const isNew = !w
+  if (!w) {
+    w = db.addWatch({ watch_id: uid('w'), thread_id, label: lbl, label_es: labelEs(lbl), node_id: null, created_ts: now() })
+    db.logEvent(env('watch.create', w, { thread_id }))
+    broadcast(env('watch.update', w, { thread_id }))
+  }
+  label(thread_id, 'buscando')
+  const cams = nodeList()
+  const es = labelEs(lbl)
+  if (!cams.length) return say(thread_id, 'neuralos', `No hay cámaras registradas todavía. Dejo activa la vigilancia de '${lbl}' y te aviso cuando una la vea.`, { watch_id: w.watch_id }, msg?.message_id)
+  let replace = msg?.message_id
+  if (isNew)
+    for (const c of cams) {
+      say(thread_id, 'neuralos', `vigilá '${lbl}'`, { to: c.id, watch_id: w.watch_id }, replace)
+      replace = undefined
+      await sleep(350)
+      if (c.status === 'offline') say(thread_id, 'neuralos', `${c.name} está offline: la vigilancia queda activa y arranca cuando vuelva a reportar.`, { watch_id: w.watch_id })
+      else say(thread_id, c.id, `ok, vigilando ${lbl}`, { to: 'neuralos', watch_id: w.watch_id })
+    }
+  await sleep(250)
+  const txt = auto ? `No veo ${es} ahora. Te aviso acá cuando aparezca.` : isNew ? `Listo: te aviso acá cuando vea ${es} (${lbl}, ≥ 50% en 2 reportes seguidos).` : `Ya estoy vigilando ${es}: te aviso acá cuando aparezca.`
+  say(thread_id, 'neuralos', txt, { watch_id: w.watch_id }, replace)
+}
+
+async function askNodes(thread_id, question, lbl, msg) {
+  const cams = nodeList()
+  if (!cams.length) return say(thread_id, 'neuralos', 'No hay cámaras registradas todavía: no tengo a quién preguntarle.', {}, msg.message_id)
+  const answers = []
+  let first = true
+  for (const c of cams) {
+    say(thread_id, 'neuralos', '¿qué ves?', { to: c.id }, first ? msg.message_id : undefined)
+    first = false
+    await sleep(300)
+    const d = describeReport(reports.get(c.id), now())
+    say(thread_id, c.id, d.text, { to: 'neuralos', report_fresh: d.fresh })
+    answers.push(`${c.name}${c.status === 'offline' ? ' (offline)' : ''}: ${d.text}`)
+  }
+  if (lbl) {
+    // Pregunta por un objeto: respuesta SOLO con reportes reales (sin Ollama); si no está a la vista, vigilancia.
+    const hits = cams.map((c) => ({ c, conf: visibleIn(reports.get(c.id), lbl, now()) })).filter((x) => x.conf != null)
+    const dead = cams.filter((c) => c.status === 'stale' || c.status === 'offline').map((c) => `${c.name} está ${c.status === 'offline' ? 'offline' : 'sin señal'}`)
+    await sleep(250)
+    if (hits.length) {
+      const where = hits.map((x) => `en la cámara del ${x.c.name} (${Math.round(x.conf * 100)}%)`).join(' y ')
+      label(thread_id, 'encontrado')
+      return say(thread_id, 'neuralos', `Sí: veo ${labelEs(lbl)} ${where}.`)
+    }
+    if (dead.length) say(thread_id, 'neuralos', `Ojo: ${dead.join(', ')} (sin reportes en los últimos 10 s), así que no puedo confirmar qué hay ahí.`)
+    return createWatch(thread_id, lbl, null, { auto: true })
+  }
+  const fresh = cams.filter((c) => describeReport(reports.get(c.id), now()).fresh)
+  if (!fresh.length) {
+    // Nadie reportó en 10 s: no hay nada que resumir, se dice tal cual (sin Ollama, sin inventar).
+    const why = cams.map((c) => {
+      const r = reports.get(c.id)
+      return `${c.name} está ${c.status === 'offline' ? 'offline' : 'sin señal'}${r ? ` (último reporte hace ${Math.round((now() - r.received_ms) / 1000)} s)` : ' (nunca reportó)'}`
+    })
+    return say(thread_id, 'neuralos', `${why.join('; ')}: no sé qué se ve ahora. Preguntame de nuevo cuando vuelva a reportar.`)
+  }
+  const seen = [...new Set(cams.flatMap((c) => (reports.get(c.id)?.objects ?? []).map((o) => o.label)).concat(lbl ? [lbl] : []))]
+  const glossary = seen.map((l) => `${l} = ${labelEs(l)}`).join(', ')
+  const extra = `\n\nRespuestas de las cámaras recién (usá SOLO esto; si una no reportó en 10 s, decilo):\n${answers.join('\n')}${lbl ? `\nEl usuario pregunta por: ${lbl}.` : ''}\nResumí para el usuario en 1 o 2 oraciones, en castellano, sin palabras en inglés${glossary ? ` (${glossary})` : ''}.`
+  await reply(thread_id, { extra, fallback: answers.join('\n') })
+}
+
+/** Reporte del APK → matching contra vigilancias activas. */
+function checkWatches(memberId, objects) {
+  const active = db.watches().filter((w) => w.state === 'active')
+  if (!active.length) return
+  for (const { watch, confidence } of matcher.onReport(memberId, objects, active)) {
+    const w = db.fireWatch(watch.watch_id, now(), memberId, confidence)
+    if (!w) continue
+    const pct = Math.round(confidence * 100)
+    const cam = nodeName(memberId)
+    db.logEvent(env('watch.fired', w, { thread_id: w.thread_id }))
+    say(w.thread_id, memberId, `vi ${w.label} (${pct}%)`, { to: 'neuralos', watch_id: w.watch_id })
+    say(w.thread_id, 'neuralos', `🔔 Vi ${labelEs(w.label)} en la cámara del ${cam} (${pct}%).`, { alert: true, watch_id: w.watch_id })
+    label(w.thread_id, 'encontrado')
+    broadcast(env('watch.update', w, { thread_id: w.thread_id }))
+    console.log(`[watch] ${w.watch_id} ${w.label} disparada por ${cam} (${pct}%)`)
+  }
+}
+
+/** Estado del harness de IA local para la UI (Overview): modelo, latencias, nodos, vigilancias. */
+const harness = { warmup_ms: null, warmup_ok: null, last_ttft_ms: null, last_total_ms: null, last_ok_ts: null, last_error: null, last_error_ts: null, last_intent: null }
+function harnessInfo() {
+  const ws = db.watches()
+  return {
+    model: MODEL,
+    ollama_url: OLLAMA_URL,
+    ...harness,
+    nodes: nodeList().map((n) => ({ id: n.id, name: n.name, status: n.status, last_report: n.last_report ?? null, objects: (reports.get(n.id)?.objects ?? []).slice(0, 6) })),
+    watches: { active: ws.filter((w) => w.state === 'active').length, fired: ws.filter((w) => w.state === 'fired').length },
+    threads: db.threads().length,
+    events: db.eventCount(),
   }
 }
 
@@ -241,8 +444,10 @@ async function warmup() {
       body: JSON.stringify({ model: MODEL, stream: false, think: false, keep_alive: -1, options: { num_predict: 1 }, messages: [{ role: 'user', content: 'hola' }] }),
       signal: AbortSignal.timeout(180_000),
     })
+    Object.assign(harness, { warmup_ms: now() - t0, warmup_ok: res.ok })
     console.log(`[ollama] warm-up ${MODEL}: HTTP ${res.status} en ${now() - t0} ms`)
   } catch (e) {
+    Object.assign(harness, { warmup_ok: false, last_error: e.message, last_error_ts: now() })
     console.warn(`[ollama] warm-up falló (${OLLAMA_URL}):`, e.message)
   }
 }
@@ -264,6 +469,11 @@ const tokenOk = (n, header) => {
 
 const server = createServer((req, res) => {
   const path = (req.url || '').split('?')[0]
+  if (req.method === 'GET' && path === '/v1/board/tasks') {
+    void taskBoard.list().then((tasks) => send(res, 200, { tasks })).catch(() => send(res, 503, { error: 'Task board unavailable' }))
+    return
+  }
+  if (req.method === 'GET' && path === '/v1/harness') return send(res, 200, harnessInfo())
   if (req.method === 'GET' && path === '/v1/health') return send(res, 200, { orchestrator: 'Neural', protocol: 1 })
   if (req.method !== 'POST' || !path.startsWith('/v1/')) return send(res, 404, { error: 'Not found' })
   const size = Number(req.headers['content-length'] || 0)
@@ -310,6 +520,7 @@ const server = createServer((req, res) => {
         reports.set(n.name, r)
         db.saveReport(node_id, r)
         broadcast(env('node.report', r, { from: `node:${node_id}` }))
+        checkWatches(n.name, r.objects)
         return send(res, 200, { ok: true })
       }
       send(res, 404, { error: 'Not found' })

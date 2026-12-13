@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning index.mjs",
-    "dev": "node --watch --disable-warning=ExperimentalWarning index.mjs"
+    "dev": "node --watch --disable-warning=ExperimentalWarning index.mjs",
+    "test": "node --test test/*.test.mjs board.test.mjs"
   },
   "dependencies": {
     "ws": "^8.18.0"
