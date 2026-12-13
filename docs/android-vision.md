@@ -24,6 +24,10 @@ Use `http://10.0.2.2:8787` from the Android emulator (prefilled only on emulator
 
 The harness accepts registration and heartbeats, and prints structured detection reports to the terminal. It keeps at most 200 reports in memory; nothing is written to disk. Registration has no pairing authentication, and HTTP is unencrypted. This is a trusted-network prototype and must not be exposed to the Internet.
 
+## App updates
+
+Use **Device settings → Updates**. See [APK updates](android-updates.md) for the private local test channel, signing and installation flow.
+
 ## Build
 
 Requirements: Java 17, Android SDK platform 35 and build tools. Set `ANDROID_HOME` to your SDK, or put `sdk.dir=/your/sdk/path` in an untracked `local.properties`.

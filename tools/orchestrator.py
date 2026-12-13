@@ -24,7 +24,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/v1/health':
-            return self.respond(200, {'orchestrator': 'neuralOS', 'protocol': 1})
+            return self.respond(200, {'orchestrator': 'Neural', 'protocol': 1})
         self.respond(404, {'error': 'Not found'})
 
     def do_POST(self):
@@ -49,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
                     token = secrets.token_urlsafe(32)
                     nodes[node_id] = {'token': token, 'name': body['name'], 'seen': time.time(), 'observing': False}
                     print('Connected:', body['name'], node_id, flush=True)
-                    return self.respond(200, {'node_id': node_id, 'session_token': token, 'orchestrator': 'neuralOS'})
+                    return self.respond(200, {'node_id': node_id, 'session_token': token, 'orchestrator': 'Neural'})
                 node = nodes.get(node_id)
                 supplied = self.headers.get('Authorization', '')
                 if node is None or not secrets.compare_digest(supplied, 'Bearer ' + node['token']):

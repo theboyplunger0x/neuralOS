@@ -17,12 +17,12 @@ public class ConnectionTest {
         // Requires tools/orchestrator.py on the emulator host, bound to port 8787.
         CoordinatorClient client = new CoordinatorClient("http://10.0.2.2:8787");
         String id = "test-" + UUID.randomUUID();
-        assertEquals("neuralOS", client.connect(id, "Room camera"));
+        assertEquals("Neural", client.connect(id, "Room camera"));
         client.heartbeat(id, true);
         client.report(id, new JSONObject().put("timestamp_ms", System.currentTimeMillis())
             .put("inference_ms", 1).put("image_width", 640).put("image_height", 480).put("objects", new JSONArray()));
         // A new registration preserves identity and replaces the session token.
-        assertEquals("neuralOS", client.connect(id, "Room camera"));
+        assertEquals("Neural", client.connect(id, "Room camera"));
         client.heartbeat(id, false);
     }
     @Test public void cancelledDownloadLeavesNoInstalledModel() throws Exception {

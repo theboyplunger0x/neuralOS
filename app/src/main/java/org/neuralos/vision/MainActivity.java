@@ -65,6 +65,7 @@ public final class MainActivity extends ComponentActivity {
     private ImageAnalysis analysis;
     private CoordinatorClient coordinator;
     private ModelStore models;
+    private UpdateController updates;
     private ScheduledFuture<?> heartbeat;
     private String nodeId, deviceName;
     private boolean setupComplete, modelReady, connected, syncingCameraUi, permissionPending;
@@ -79,6 +80,7 @@ public final class MainActivity extends ComponentActivity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         models = new ModelStore(this);
+        updates = new UpdateController(this);
         nodeId = getPreferences(MODE_PRIVATE).getString("node_id", null);
         if (nodeId == null) {
             nodeId = UUID.randomUUID().toString();
@@ -131,7 +133,7 @@ public final class MainActivity extends ComponentActivity {
             });
             bar.addView(button, new LinearLayout.LayoutParams(dp(44), dp(48)));
         }
-        TextView brand = text("neuralOS", 20, Color.WHITE);
+        TextView brand = text("Neural", 20, Color.WHITE);
         brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         bar.addView(brand, new LinearLayout.LayoutParams(0, dp(68), 1));
         TextView tag = text(detail, 11, MUTED);
@@ -207,7 +209,7 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout target = newPage(HOME, slide);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = text("neuralOS", 20, Color.WHITE);
+        TextView brand = text("Neural", 20, Color.WHITE);
         top.addView(brand, new LinearLayout.LayoutParams(0, dp(68), 1));
         Glyph settings = new Glyph(this, Glyph.DEVICE);
         settings.setContentDescription("Device settings");
@@ -261,7 +263,8 @@ public final class MainActivity extends ComponentActivity {
     }
     private void deviceSettings() {
         new android.app.AlertDialog.Builder(this).setTitle(deviceName)
-            .setItems(new String[]{"Device name", "Orchestrator"}, (dialog, item) -> {
+            .setItems(new String[]{"Device name", "Orchestrator", "Updates"}, (dialog, item) -> {
+                if (item == 2) { updates.show(); return; }
                 if (item == 1) { showConnect(false); return; }
                 EditText name = input(deviceName, "Device name");
                 name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
@@ -621,10 +624,12 @@ public final class MainActivity extends ComponentActivity {
             if (!running) state.setText("Ready");
         }
     }
+    @Override protected void onResume() { super.onResume(); if (updates != null) updates.onResume(); }
     @Override protected void onStart() { super.onStart(); resumed = true; }
     @Override protected void onStop() { resumed = false; if (running) stopCamera(); super.onStop(); }
     @Override protected void onDestroy() {
         destroyed = true; operation++;
+        if (updates != null) updates.destroy();
         if (running) stopCamera();
         if (heartbeat != null) heartbeat.cancel(false);
         network.shutdownNow();

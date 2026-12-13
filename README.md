@@ -1,4 +1,4 @@
-# neuralOS
+# Neural
 
 A local AI network powered by everyday devices.
 
