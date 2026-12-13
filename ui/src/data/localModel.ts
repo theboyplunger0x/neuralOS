@@ -70,6 +70,11 @@ export class LocalModelSource extends MockSource {
     ].join('\n')
   }
 
+  protected shouldRespond(th: string, text: string) {
+    const prev = (this.history.get(th) ?? []).slice(0, -1)
+    return super.shouldRespond(th, text) || prev.some((m) => m.author_id === 'neuralos' || m.mentions.includes('neuralos'))
+  }
+
   protected respond(th: string, _text: string) {
     void this.respondWithModel(th)
   }
@@ -77,13 +82,14 @@ export class LocalModelSource extends MockSource {
   private async respondWithModel(th: string) {
     const ctrl = new AbortController()
     this.aborts.add(ctrl)
-    const typing = (on: boolean) => this.emit(envelope('chat.typing', { thread_id: th, author_id: 'neuralos', on }, 'coord', th))
-    typing(true)
-    const reply = msg(th, 'neuralos', '')
-    let started = false
+    const reply = msg(th, 'neuralos', 'pensando…', { meta: { pending: true } })
+    const hist = (this.history.get(th) ?? []).slice(-8)
+    const show = (text: string, meta: ChatMessage['meta']) =>
+      this.emit(envelope('chat.message', { ...reply, text, mentions: [...text.matchAll(/@(\w+)/g)].map((m) => m[1]), meta }, 'coord', th))
+    show('pensando…', { pending: true })
+    let partial = ''
     try {
       const images = await loadFrames()
-      const hist = (this.history.get(th) ?? []).slice(-12)
       const chat: OllamaMsg[] = [{ role: 'system', content: this.systemPrompt() }]
       hist.forEach((m, i) => {
         const last = i === hist.length - 1
@@ -96,25 +102,20 @@ export class LocalModelSource extends MockSource {
       const res = await streamChat(
         chat,
         (text) => {
-          if (!started) {
-            started = true
-            typing(false)
-          }
-          this.emit(envelope('chat.message', { ...reply, text, mentions: [...text.matchAll(/@(\w+)/g)].map((m) => m[1]) }, 'coord', th))
+          partial = text
+          show(text, { pending: true })
         },
         { signal: ctrl.signal },
       )
-      this.emit(envelope('chat.message', { ...reply, text: res.text, mentions: [...res.text.matchAll(/@(\w+)/g)].map((m) => m[1]), meta: { latency_ms: res.total_ms } }, 'coord', th))
+      show(res.text.trim(), { latency_ms: res.total_ms, ttft_ms: res.ttft_ms })
       console.info(`[neuralOS] ${OLLAMA_MODEL}: ttft ${res.ttft_ms} ms, total ${res.total_ms} ms`)
     } catch (err) {
       if (ctrl.signal.aborted && !this.aborts.has(ctrl)) return // desmontado
+      const why = err instanceof Error ? err.message : String(err)
       console.warn('[neuralOS] modelo local no disponible, uso el guion:', err)
-      typing(false)
-      if (started) {
-        this.emit(envelope('chat.message', { ...reply, text: `${this.history.get(th)?.find((x) => x.message_id === reply.message_id)?.text ?? ''} …(cortado)` }, 'coord', th))
-      }
+      show(`⚠️ No pude usar el modelo local (${why}). Sigo con la demo guionada.${partial ? `\n\n(parcial) ${partial}` : ''}`, { error: true })
       this.emit(envelope('ui.notice', { thread_id: th, text: 'modelo local offline, usando demo' }, 'coord', th))
-      super.respond(th, this.history.get(th)?.filter((m) => m.author_id === 'fior').at(-1)?.text ?? '')
+      super.respond(th, hist.filter((m) => m.author_id === 'fior').at(-1)?.text ?? '')
     } finally {
       this.aborts.delete(ctrl)
     }

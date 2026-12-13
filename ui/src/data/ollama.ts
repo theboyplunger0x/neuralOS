@@ -21,7 +21,7 @@ export async function streamChat(
   signal?.addEventListener('abort', abort)
   const t0 = performance.now()
   let ttft = 0
-  let timer = setTimeout(abort, firstTokenMs)
+  let timer = setTimeout(() => ctrl.abort(new Error(`sin primer token en ${firstTokenMs / 1000} s`)), firstTokenMs)
   try {
     const res = await fetch('/ollama/api/chat', {
       method: 'POST',
@@ -50,7 +50,7 @@ export async function streamChat(
           if (!ttft) {
             ttft = performance.now() - t0
             clearTimeout(timer)
-            timer = setTimeout(abort, Math.max(totalMs - ttft, 1))
+            timer = setTimeout(() => ctrl.abort(new Error(`respuesta de más de ${totalMs / 1000} s`)), Math.max(totalMs - ttft, 1))
           }
           text += tok
           onToken(text)

@@ -26,3 +26,8 @@ OLLAMA_URL=http://100.116.98.70:11434 VITE_OLLAMA_MODEL=qwen3.5:2b npm run dev  
 
 Si Ollama no responde (error, sin primer token en 30 s o más de 90 s en total), el hilo muestra
 "modelo local offline, usando demo" y corre el guion del §9. El proxy solo existe en `npm run dev`.
+
+## Con el coordinador (server/)
+
+La UI se conecta a `/ws` (Vite lo proxea a `localhost:8788`, ver `server/README.md`). Si el server no está,
+cae al modo local (mock + `/ollama` directo) con un aviso arriba, y reintenta cada 5 s.

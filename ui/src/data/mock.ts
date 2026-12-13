@@ -144,7 +144,12 @@ export class MockSource implements DataSource {
   post({ thread_id, text }: ChatPost) {
     const th = thread_id ?? uid('th')
     this.emit(envelope('chat.message', msg(th, 'fior', text), 'ui', th))
-    if (/@neuralos\b/i.test(text)) this.respond(th, text)
+    if (this.shouldRespond(th, text)) this.respond(th, text)
+  }
+
+  /** En el canal hace falta @neuralos; las subclases pueden responder siempre dentro de un hilo con el bot. */
+  protected shouldRespond(_th: string, text: string) {
+    return /@neuralos\b/i.test(text)
   }
 
   /** Respuesta de @neuralos: acá, el guion del §9. */

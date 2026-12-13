@@ -1,9 +1,9 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { LocalModelSource } from './data/localModel'
+import { AutoSource } from './data/autoSource'
 import type { ChatMessage, Member, Thread, ThreadLabel } from './data/protocol'
 import { useCoord, type LocalAction, type State } from './data/store'
 
-const source = new LocalModelSource()
+const source = new AutoSource()
 const ME = 'fior'
 const PICKER = ['✅', '👀', '👍', '🔥', '❌']
 
@@ -69,8 +69,13 @@ export default function App() {
           </div>
           <div className="topbar-right">
             <span className="pill mono" title="IP del coordinador">
-              <span className="dot online" /> coord {source.coordinatorUrl.replace('/ui', '')}
+              <span className={`dot ${source.coordinatorUrl === 'modo local' ? 'looking' : 'online'}`} /> coord {source.coordinatorUrl}
             </span>
+            {s.notices['*'] && (
+              <span className="pill mono warn" data-testid="global-notice">
+                {s.notices['*']}
+              </span>
+            )}
             <span className="pill mono">0 B → internet</span>
           </div>
         </header>
@@ -166,7 +171,10 @@ function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; s
                 {m.name}
                 {m.kind !== 'node' && <span className="badge subtle">{m.kind === 'bot' ? 'bot' : 'humano'}</span>}
               </span>
-              <span className={`member-status ${m.status}`}>{m.status === 'looking' ? 'mirando…' : m.status}</span>
+              <span className={`member-status ${m.status}`}>
+                {m.status === 'looking' ? 'mirando…' : m.status}
+                {s.reports[m.id] && m.status !== 'offline' && <span className="dets"> · {labelsOf(s.reports[m.id]) || 'nada'}</span>}
+              </span>
             </span>
             {m.battery != null && <Battery v={m.battery} />}
           </button>
@@ -195,6 +203,8 @@ function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; s
     </aside>
   )
 }
+
+const labelsOf = (r: State['reports'][string]) => [...new Set(r.objects.map((o) => o.label))].slice(0, 3).join(', ')
 
 const camsForZone = (s: State, z: string) =>
   Object.entries(s.map?.cameras ?? {})
@@ -233,7 +243,7 @@ function ChannelView({ s, threads, onThread, onSend }: { s: State; threads: Thre
           })}
         </div>
       </div>
-      <Composer placeholder="Nuevo chat en #escena — probá: @neuralos ¿dónde está la mochila verde?" onSend={onSend} />
+      <Composer placeholder="@neuralos ¿qué ves en las cámaras?  (en el canal, mencioná a @neuralos para que responda)" onSend={onSend} />
     </section>
   )
 }
@@ -265,6 +275,20 @@ function MemberView({ m, s, onThread }: { m: Member; s: State; onThread: (id: st
               ))}
             </div>
           )}
+          {s.reports[m.id] && (
+            <div className="card">
+              <div className="metric-label">
+                Última detección · {s.reports[m.id].device ?? ''} · {s.reports[m.id].inference_ms} ms · {time(s.reports[m.id].timestamp_ms)}
+              </div>
+              {s.reports[m.id].objects.length === 0 && <div className="mono small muted">nada</div>}
+              {s.reports[m.id].objects.map((o, i) => (
+                <div key={i} className="mono small">
+                  {o.label} {Math.round(o.confidence * 100)}%{' '}
+                  <span className="muted">[{o.box.map((v) => Math.round(v)).join(', ')}]</span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="metric-label section">Mensajes recientes</div>
           {msgs.length === 0 && <p className="muted small">Sin mensajes.</p>}
           {msgs.map(({ t, x }) => (
@@ -290,6 +314,7 @@ function ThreadView({ t, s, dispatch, onSend, onMember }: { t: Thread; s: State;
   const typing = s.typing[t.thread_id] ?? []
   const met = s.metrics[t.thread_id]
   const notice = s.notices[t.thread_id]
+  const withBot = t.messages.some((m) => m.author_id === 'neuralos' || m.mentions.includes('neuralos'))
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [t.messages.length, typing.length])
@@ -331,7 +356,7 @@ function ThreadView({ t, s, dispatch, onSend, onMember }: { t: Thread; s: State;
           <div ref={end} />
         </div>
       </div>
-      <Composer placeholder="Responder en el chat…" onSend={onSend} />
+      <Composer placeholder={withBot ? 'Escribile a neuralos (acá no hace falta @)…' : '@neuralos … (mencionalo para que responda)'} onSend={onSend} />
     </section>
   )
 }
@@ -409,7 +434,7 @@ function Message({ m, s, dispatch, onMember }: { m: ChatMessage; s: State; dispa
           {a && a.kind !== 'human' && <span className="badge subtle">{a.kind === 'bot' ? 'bot' : 'nodo'}</span>}
           {m.meta.latency_ms != null && <span className="muted small mono">{m.meta.latency_ms} ms</span>}
         </div>
-        <div className="msg-text">
+        <div className={`msg-text ${m.meta.pending && m.text === 'pensando…' ? 'pending' : ''} ${m.meta.error ? 'error' : ''}`}>
           <Rich text={m.text} />
         </div>
         {m.attachments.map((at, i) => (

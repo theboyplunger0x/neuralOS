@@ -1,0 +1,13 @@
+{
+  "name": "neuralos-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs",
+    "dev": "node --watch index.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

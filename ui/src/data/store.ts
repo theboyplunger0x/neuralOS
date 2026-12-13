@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react'
-import type { ChatReaction, SourceEvent as CoordEvent, DataSource, Member, Metrics, PlaceMap, Thread } from './protocol'
+import type { NodeReport, ChatReaction, SourceEvent as CoordEvent, DataSource, Member, Metrics, PlaceMap, Thread } from './protocol'
 
 export type State = {
   members: Record<string, Member>
@@ -9,10 +9,11 @@ export type State = {
   typing: Record<string, string[]> // thread_id → author_ids
   metrics: Record<string, Metrics> // thread_id → última métrica
   seen: string[] // dedupe de envelope.id (§5)
-  notices: Record<string, string> // thread_id → aviso local
+  notices: Record<string, string> // thread_id → aviso local ('*' = global)
+  reports: Record<string, NodeReport> // member id → última detección
 }
 
-const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [], notices: {} }
+const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [], notices: {}, reports: {} }
 
 /** Acciones solo de la UI (el §9 no define reacciones ui → coord). */
 export type LocalAction = { type: 'local.reaction.toggle'; message_id: string; emoji: string; author_id: string }
@@ -35,6 +36,13 @@ function reduce(s: State, e: CoordEvent | LocalAction): State {
         members: Object.fromEntries(e.payload.members.map((m) => [m.id, m])),
         threads: e.payload.threads,
         map: e.payload.map,
+        reports: e.payload.reports ?? {},
+        reactions: (e.payload.reactions ?? []).reduce<Record<string, ChatReaction[]>>((acc, r) => {
+          acc[r.message_id] = [...(acc[r.message_id] ?? []), r]
+          return acc
+        }, {}),
+        typing: {},
+        metrics: {},
       }
     case 'member.update':
       return { ...s, members: { ...s.members, [e.payload.id]: e.payload } }
@@ -68,6 +76,8 @@ function reduce(s: State, e: CoordEvent | LocalAction): State {
       }
     case 'metrics':
       return e.thread_id ? { ...s, metrics: { ...s.metrics, [e.thread_id]: e.payload } } : s
+    case 'node.report':
+      return { ...s, reports: { ...s.reports, [e.payload.member_id]: e.payload } }
     case 'ui.notice':
       return { ...s, notices: { ...s.notices, [e.payload.thread_id]: e.payload.text } }
     default:

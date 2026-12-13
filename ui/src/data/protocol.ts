@@ -35,7 +35,8 @@ export type ChatMessage = {
   text: string
   mentions: string[]
   attachments: Attachment[]
-  meta: { latency_ms?: number; node_task?: string }
+  // pending/error/ttft_ms: extensiones de la UI para streaming y errores visibles.
+  meta: { latency_ms?: number; node_task?: string; ttft_ms?: number; pending?: boolean; error?: boolean }
 }
 
 export type ThreadLabel = 'buscando' | 'encontrado' | 'no encontrado'
@@ -69,8 +70,20 @@ export type Thread = {
   messages: ChatMessage[]
 }
 
-/** ui.snapshot payload */
-export type Snapshot = { members: Member[]; threads: Thread[]; map: PlaceMap }
+/** Último reporte de detección de un celu (POST /v1/reports del APK, ver docs/android-vision.md). */
+export type NodeReport = {
+  member_id: string
+  device?: string
+  timestamp_ms: number
+  received_ms?: number
+  inference_ms: number
+  image_width: number
+  image_height: number
+  objects: { label: string; confidence: number; box: number[] }[]
+}
+
+/** ui.snapshot payload. reports/reactions: extensiones opcionales del server. */
+export type Snapshot = { members: Member[]; threads: Thread[]; map: PlaceMap; reports?: Record<string, NodeReport>; reactions?: ChatReaction[] }
 
 /** chat.post payload (ui → coord) */
 export type ChatPost = { thread_id?: string; text: string }
@@ -83,6 +96,7 @@ export type CoordEvent =
   | Envelope<'chat.reaction', ChatReaction>
   | Envelope<'thread.label', ThreadLabelMsg>
   | Envelope<'metrics', Metrics>
+  | Envelope<'node.report', NodeReport>
 
 /** Aviso local de la UI (no es parte del §9): p. ej. "modelo local offline, usando demo". */
 export type UiNotice = Envelope<'ui.notice', { thread_id: string; text: string }>
