@@ -1,118 +1,191 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MockSource } from './data/mock'
 import type { ChatMessage, Member, Thread, ThreadLabel } from './data/protocol'
-import { useCoord, type State } from './data/store'
+import { useCoord, type LocalAction, type State } from './data/store'
 
 const source = new MockSource()
+const ME = 'fior'
+const PICKER = ['✅', '👀', '👍', '🔥', '❌']
+
+type Sel = { kind: 'channel' } | { kind: 'thread'; id: string } | { kind: 'member'; id: string }
+type Dispatch = (a: LocalAction) => void
 
 export default function App() {
-  const s = useCoord(source)
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [s, dispatch] = useCoord(source)
+  const [sel, setSel] = useState<Sel | null>(null)
   const threads = useMemo(() => [...s.threads].reverse(), [s.threads]) // más nuevo arriba
-  const open = threads.find((t) => t.thread_id === openId) ?? null
 
+  // Selección inicial: el hilo más reciente (la demo), o el canal si no hay hilos.
   useEffect(() => {
-    if (!openId && threads.length) setOpenId(threads[0].thread_id)
-  }, [openId, threads])
+    if (!sel && threads.length) setSel({ kind: 'thread', id: threads[0].thread_id })
+  }, [sel, threads])
 
   // Al postear en el canal, abrir el hilo nuevo cuando llegue (mock o WS).
   const pendingOpen = useRef<Set<string> | null>(null)
+  useEffect(() => {
+    const before = pendingOpen.current
+    if (!before) return
+    const nt = s.threads.find((t) => !before.has(t.thread_id))
+    if (nt) {
+      pendingOpen.current = null
+      setSel({ kind: 'thread', id: nt.thread_id })
+    }
+  }, [s.threads])
+
   const post = (text: string, thread_id?: string) => {
     if (!thread_id) pendingOpen.current = new Set(s.threads.map((t) => t.thread_id))
     source.post({ thread_id, text })
   }
-  useEffect(() => {
-    if (!pendingOpen.current) return
-    const nt = s.threads.find((t) => !pendingOpen.current!.has(t.thread_id))
-    if (nt) {
-      setOpenId(nt.thread_id)
-      pendingOpen.current = null
-    }
-  }, [s.threads])
+
+  const thread = sel?.kind === 'thread' ? threads.find((t) => t.thread_id === sel.id) : undefined
+  const member = sel?.kind === 'member' ? s.members[sel.id] : undefined
+  const view = thread ? 'thread' : member ? 'member' : 'channel'
 
   return (
     <div className="app">
-      <Sidebar s={s} />
+      <Sidebar s={s} threads={threads} sel={sel} onSelect={setSel} />
       <main className="main">
         <header className="topbar">
           <div className="crumbs">
-            <span className="muted">neuralOS</span>
+            <button className="crumb muted" onClick={() => setSel({ kind: 'channel' })}>
+              neuralOS
+            </button>
             <span className="slash">/</span>
-            <span># escena</span>
-            <span className="muted small">· hotspot local, sin internet</span>
+            <button className="crumb" onClick={() => setSel({ kind: 'channel' })}>
+              # escena
+            </button>
+            {thread && (
+              <>
+                <span className="slash">/</span>
+                <span className="crumb-title">{thread.title}</span>
+              </>
+            )}
+            {member && (
+              <>
+                <span className="slash">/</span>
+                <span>{member.name}</span>
+              </>
+            )}
           </div>
           <div className="topbar-right">
-            <span className="pill mono">
+            <span className="pill mono" title="IP del coordinador">
               <span className="dot online" /> coord {source.coordinatorUrl.replace('/ui', '')}
             </span>
             <span className="pill mono">0 B → internet</span>
           </div>
         </header>
-        <div className="content">
-          <section className="channel">
-            <div className="channel-head">
-              <h1># escena</h1>
-              <p className="muted">Preguntale a @neuralos y las cámaras del lugar se coordinan para responder.</p>
-            </div>
-            <div className="thread-list">
-              {threads.map((t) => (
-                <ThreadRow key={t.thread_id} t={t} s={s} active={t.thread_id === openId} onClick={() => setOpenId(t.thread_id)} />
-              ))}
-            </div>
-            <Composer placeholder="Nuevo hilo en #escena — probá: @neuralos ¿dónde está la mochila verde?" onSend={(t) => post(t)} />
-          </section>
-          {open && <ThreadPanel t={open} s={s} onClose={() => setOpenId(null)} onSend={(text) => post(text, open.thread_id)} />}
-        </div>
+        <ErrorBoundary key={view + (thread?.thread_id ?? member?.id ?? '')}>
+          {thread ? (
+            <ThreadView t={thread} s={s} dispatch={dispatch} onSend={(text) => post(text, thread.thread_id)} onMember={(id) => setSel({ kind: 'member', id })} />
+          ) : member ? (
+            <MemberView m={member} s={s} onThread={(id) => setSel({ kind: 'thread', id })} />
+          ) : (
+            <ChannelView s={s} threads={threads} onThread={(id) => setSel({ kind: 'thread', id })} onSend={(text) => post(text)} />
+          )}
+        </ErrorBoundary>
       </main>
     </div>
   )
 }
 
-function Sidebar({ s }: { s: State }) {
+/* ───────────── Error boundary ───────────── */
+
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+  componentDidCatch(error: Error) {
+    console.error('[neuralOS UI]', error)
+  }
+  render() {
+    if (!this.state.error) return this.props.children
+    return (
+      <div className="crash">
+        <div className="crash-title">Algo se rompió en esta vista</div>
+        <pre className="mono small">{this.state.error.message}</pre>
+        <button className="btn" onClick={() => this.setState({ error: null })}>
+          Reintentar
+        </button>
+      </div>
+    )
+  }
+}
+
+/* ───────────── Sidebar ───────────── */
+
+function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; sel: Sel | null; onSelect: (x: Sel) => void }) {
   const ms = Object.values(s.members)
   const online = ms.filter((m) => m.status !== 'offline').length
+  const is = (k: Sel['kind'], id?: string) => sel?.kind === k && (!id || ('id' in sel && sel.id === id))
   return (
     <aside className="sidebar">
       <div className="brand">
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden><path d="M12 3 22 20H2Z" fill="currentColor" /></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden>
+          <path d="M12 3 22 20H2Z" fill="currentColor" />
+        </svg>
         <span>neuralOS</span>
         <span className="badge subtle">Board</span>
       </div>
+
       <nav className="nav">
         <div className="nav-title">Canales</div>
-        <a className="nav-item active"># escena</a>
+        <button data-testid="nav-channel" className={`nav-item ${is('channel') ? 'active' : ''}`} onClick={() => onSelect({ kind: 'channel' })}>
+          # escena
+        </button>
       </nav>
+
       <nav className="nav">
         <div className="nav-title">
-          Miembros <span className="muted">{online}/{ms.length}</span>
+          Chats <span className="muted">{threads.length}</span>
+        </div>
+        {threads.map((t) => {
+          const typing = (s.typing[t.thread_id] ?? []).length > 0
+          return (
+            <button key={t.thread_id} className={`nav-item chat ${is('thread', t.thread_id) ? 'active' : ''}`} onClick={() => onSelect({ kind: 'thread', id: t.thread_id })}>
+              <span className={`label-dot ${labelClass(t.label)} ${typing ? 'live' : ''}`} />
+              <span className="chat-title">{t.title.replace(/@neuralos\s*/i, '')}</span>
+              <span className="muted small mono">{Math.max(t.messages.length - 1, 0)}</span>
+            </button>
+          )
+        })}
+        {!threads.length && <div className="nav-empty muted small">Sin chats todavía</div>}
+      </nav>
+
+      <nav className="nav">
+        <div className="nav-title">
+          Miembros <span className="muted">
+            {online}/{ms.length}
+          </span>
         </div>
         {ms.map((m) => (
-          <div key={m.id} className="member">
+          <button key={m.id} className={`member ${is('member', m.id) ? 'active' : ''}`} onClick={() => onSelect({ kind: 'member', id: m.id })}>
             <Avatar m={m} />
-            <div className="member-main">
-              <div className="member-name">
+            <span className="member-main">
+              <span className="member-name">
                 {m.name}
                 {m.kind !== 'node' && <span className="badge subtle">{m.kind === 'bot' ? 'bot' : 'humano'}</span>}
-              </div>
-              <div className={`member-status ${m.status}`}>
-                {m.status === 'looking' ? 'mirando…' : m.status}
-              </div>
-            </div>
+              </span>
+              <span className={`member-status ${m.status}`}>{m.status === 'looking' ? 'mirando…' : m.status}</span>
+            </span>
             {m.battery != null && <Battery v={m.battery} />}
-          </div>
+          </button>
         ))}
       </nav>
+
       {s.map && (
         <nav className="nav">
           <div className="nav-title">Mapa</div>
           {Object.entries(s.map.zones).map(([z, name]) => (
             <div key={z} className="zone">
-              <span className="mono muted">{z}</span> {name}
-              <span className="muted small mono">
-                {Object.entries(s.map!.cameras)
-                  .filter(([, c]) => c.sees.some((x) => x.zone === z))
-                  .map(([c]) => c)
-                  .join(' ')}
+              <span className="mono muted">{z}</span>
+              <span className="zone-name">{name}</span>
+              <span className="zone-cams">
+                {camsForZone(s, z).map((c) => (
+                  <button key={c} className={`cam-chip mono ${is('member', c) ? 'active' : ''}`} onClick={() => onSelect({ kind: 'member', id: c })}>
+                    {s.members[c]?.avatar} {c}
+                  </button>
+                ))}
               </span>
             </div>
           ))}
@@ -122,6 +195,142 @@ function Sidebar({ s }: { s: State }) {
     </aside>
   )
 }
+
+const camsForZone = (s: State, z: string) =>
+  Object.entries(s.map?.cameras ?? {})
+    .filter(([, c]) => c.sees.some((x) => x.zone === z))
+    .map(([c]) => c)
+
+/* ───────────── Views ───────────── */
+
+function ChannelView({ s, threads, onThread, onSend }: { s: State; threads: Thread[]; onThread: (id: string) => void; onSend: (t: string) => void }) {
+  return (
+    <section className="view">
+      <div className="scroll">
+        <div className="col">
+          <div className="view-head">
+            <h1># escena</h1>
+            <p className="muted">Preguntale a @neuralos y las cámaras del lugar se coordinan para responder. Hotspot local, sin internet.</p>
+          </div>
+          {threads.map((t) => {
+            const root = t.messages[0]
+            return (
+              <button key={t.thread_id} className="thread-card" onClick={() => onThread(t.thread_id)}>
+                <Avatar m={root && s.members[root.author_id]} />
+                <span className="thread-card-main">
+                  <span className="thread-card-top">
+                    <span className="strong">{(root && s.members[root.author_id]?.name) ?? '—'}</span>
+                    <span className="muted small mono">{time(t.created_ts)}</span>
+                    <Label l={t.label} />
+                  </span>
+                  <span className="thread-card-text">
+                    <Rich text={t.title} />
+                  </span>
+                  <span className="muted small">{Math.max(t.messages.length - 1, 0)} respuestas</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      <Composer placeholder="Nuevo chat en #escena — probá: @neuralos ¿dónde está la mochila verde?" onSend={onSend} />
+    </section>
+  )
+}
+
+function MemberView({ m, s, onThread }: { m: Member; s: State; onThread: (id: string) => void }) {
+  const zones = (s.map?.cameras[m.id]?.sees ?? []).map((x) => `${x.zone} · ${s.map?.zones[x.zone] ?? '?'} (x ${x.x[0]}–${x.x[1]})`)
+  const msgs = s.threads.flatMap((t) => t.messages.filter((x) => x.author_id === m.id).map((x) => ({ t, x }))).reverse()
+  return (
+    <section className="view">
+      <div className="scroll">
+        <div className="col">
+          <div className="view-head member-head">
+            <Avatar m={m} size={56} />
+            <div>
+              <h1>{m.name}</h1>
+              <p className="muted">
+                {m.kind === 'node' ? 'cámara (nodo)' : m.kind === 'bot' ? 'bot coordinador' : 'humano'} · {m.status} · visto {time(m.last_seen)}
+              </p>
+            </div>
+            {m.battery != null && <Battery v={m.battery} />}
+          </div>
+          {zones.length > 0 && (
+            <div className="card">
+              <div className="metric-label">Zonas que ve</div>
+              {zones.map((z) => (
+                <div key={z} className="mono small">
+                  {z}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="metric-label section">Mensajes recientes</div>
+          {msgs.length === 0 && <p className="muted small">Sin mensajes.</p>}
+          {msgs.map(({ t, x }) => (
+            <button key={x.message_id} className="thread-card" onClick={() => onThread(t.thread_id)}>
+              <span className="thread-card-main">
+                <span className="thread-card-top muted small">
+                  en <Rich text={t.title} />
+                </span>
+                <span className="thread-card-text">
+                  <Rich text={x.text} />
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function ThreadView({ t, s, dispatch, onSend, onMember }: { t: Thread; s: State; dispatch: Dispatch; onSend: (t: string) => void; onMember: (id: string) => void }) {
+  const end = useRef<HTMLDivElement>(null)
+  const typing = s.typing[t.thread_id] ?? []
+  const met = s.metrics[t.thread_id]
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [t.messages.length, typing.length])
+  return (
+    <section className="view">
+      <header className="thread-head">
+        <div className="col thread-head-inner">
+          <div className="panel-title">
+            <Rich text={t.title} />
+          </div>
+          <span data-testid="thread-label">
+            <Label l={t.label} />
+          </span>
+        </div>
+      </header>
+      {met && <MetricsStrip met={met} />}
+      <div className="scroll">
+        <div className="col">
+          <div className="msg-list">
+            {t.messages.map((m) => (
+              <Message key={m.message_id} m={m} s={s} dispatch={dispatch} onMember={onMember} />
+            ))}
+          </div>
+          {typing.length > 0 && (
+            <div className="typing">
+              <span className="typing-dots">
+                <i />
+                <i />
+                <i />
+              </span>
+              {typingText(typing, s)}
+            </div>
+          )}
+          <div ref={end} />
+        </div>
+      </div>
+      <Composer placeholder="Responder en el chat…" onSend={onSend} />
+    </section>
+  )
+}
+
+/* ───────────── Pieces ───────────── */
 
 function Avatar({ m, size = 28 }: { m?: Member; size?: number }) {
   return (
@@ -144,42 +353,14 @@ function Battery({ v }: { v: number }) {
   )
 }
 
+const labelClass = (l?: ThreadLabel) => (l ? l.replace(' ', '-') : 'none')
+
 function Label({ l }: { l?: ThreadLabel }) {
   if (!l) return null
-  return <span className={`label ${l.replace(' ', '-')}`}>{l}</span>
+  return <span className={`label ${labelClass(l)}`}>{l}</span>
 }
 
 const time = (ts: number) => new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
-
-function ThreadRow({ t, s, active, onClick }: { t: Thread; s: State; active: boolean; onClick: () => void }) {
-  const root = t.messages[0]
-  const authors = [...new Set(t.messages.map((m) => m.author_id))]
-  const typing = s.typing[t.thread_id] ?? []
-  return (
-    <button className={`thread-row ${active ? 'active' : ''}`} onClick={onClick}>
-      <Avatar m={s.members[root.author_id]} />
-      <div className="thread-row-main">
-        <div className="thread-row-top">
-          <span className="strong">{s.members[root.author_id]?.name}</span>
-          <span className="muted small mono">{time(t.created_ts)}</span>
-          <Label l={t.label} />
-        </div>
-        <div className="thread-row-text">
-          <Rich text={root.text} />
-        </div>
-        <div className="thread-row-meta muted small">
-          <span className="stack">
-            {authors.slice(1).map((a) => (
-              <span key={a}>{s.members[a]?.avatar}</span>
-            ))}
-          </span>
-          {t.messages.length - 1} respuestas
-          {typing.length > 0 && <span className="typing-inline"> · {typingText(typing, s)}</span>}
-        </div>
-      </div>
-    </button>
-  )
-}
 
 function typingText(ids: string[], s: State) {
   return ids.map((id) => `${s.members[id]?.name ?? id} ${s.members[id]?.kind === 'node' ? 'está mirando' : 'está pensando'}…`).join(' · ')
@@ -203,15 +384,22 @@ function Rich({ text }: { text: string }) {
 
 const imgSrc = (b64: string) => `data:${b64.startsWith('PHN2') ? 'image/svg+xml' : 'image/jpeg'};base64,${b64}`
 
-function Message({ m, s }: { m: ChatMessage; s: State }) {
+function Message({ m, s, dispatch, onMember }: { m: ChatMessage; s: State; dispatch: Dispatch; onMember: (id: string) => void }) {
   const a = s.members[m.author_id]
   const reactions = s.reactions[m.message_id] ?? []
+  const [picker, setPicker] = useState(false)
+  const emojis = [...new Set(reactions.map((r) => r.emoji))]
+  const toggle = (emoji: string) => dispatch({ type: 'local.reaction.toggle', message_id: m.message_id, emoji, author_id: ME })
   return (
     <div className="msg">
-      <Avatar m={a} />
+      <button className="avatar-btn" onClick={() => onMember(m.author_id)} aria-label={`Ver ${a?.name ?? m.author_id}`}>
+        <Avatar m={a} />
+      </button>
       <div className="msg-main">
         <div className="msg-head">
-          <span className="strong">{a?.name ?? m.author_id}</span>
+          <button className="name-btn strong" onClick={() => onMember(m.author_id)}>
+            {a?.name ?? m.author_id}
+          </button>
           {a && a.kind !== 'human' && <span className="badge subtle">{a.kind === 'bot' ? 'bot' : 'nodo'}</span>}
           {m.meta.latency_ms != null && <span className="muted small mono">{m.meta.latency_ms} ms</span>}
         </div>
@@ -224,86 +412,72 @@ function Message({ m, s }: { m: ChatMessage; s: State }) {
             <figcaption className="mono small muted">{at.caption}</figcaption>
           </figure>
         ))}
-        {reactions.length > 0 && (
-          <div className="reactions">
-            {[...new Set(reactions.map((r) => r.emoji))].map((e) => (
-              <span key={e} className="reaction">
-                {e} <span className="mono small">{reactions.filter((r) => r.emoji === e).length}</span>
+        <div className="reactions">
+          {emojis.map((e) => {
+            const who = reactions.filter((r) => r.emoji === e)
+            const mine = who.some((r) => r.author_id === ME)
+            return (
+              <button
+                key={e}
+                className={`reaction ${mine ? 'mine' : ''}`}
+                title={who.map((r) => s.members[r.author_id]?.name ?? r.author_id).join(', ')}
+                onClick={() => toggle(e)}
+              >
+                {e} <span className="mono small">{who.length}</span>
+              </button>
+            )
+          })}
+          <span className="picker-wrap">
+            <button data-testid="add-reaction" className="reaction add" aria-label="Agregar reacción" onClick={() => setPicker((p) => !p)}>
+              +☺
+            </button>
+            {picker && (
+              <span className="picker" onMouseLeave={() => setPicker(false)}>
+                {PICKER.map((e) => (
+                  <button
+                    key={e}
+                    onClick={() => {
+                      if (!reactions.some((r) => r.emoji === e && r.author_id === ME)) toggle(e)
+                      setPicker(false)
+                    }}
+                  >
+                    {e}
+                  </button>
+                ))}
               </span>
-            ))}
-          </div>
-        )}
+            )}
+          </span>
+        </div>
       </div>
     </div>
   )
 }
 
-function ThreadPanel({ t, s, onClose, onSend }: { t: Thread; s: State; onClose: () => void; onSend: (t: string) => void }) {
-  const end = useRef<HTMLDivElement>(null)
-  const typing = s.typing[t.thread_id] ?? []
-  const met = s.metrics[t.thread_id]
-  useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [t.messages.length, typing.length])
-  return (
-    <section className="thread-panel">
-      <header className="panel-head">
-        <div>
-          <div className="small muted">Hilo</div>
-          <div className="panel-title">
-            <Rich text={t.title} />
-          </div>
-        </div>
-        <div className="panel-head-right">
-          <Label l={t.label} />
-          <button className="icon-btn" onClick={onClose} aria-label="Cerrar">
-            ✕
-          </button>
-        </div>
-      </header>
-      {met && <MetricsPanel met={met} />}
-      <div className="messages">
-        {t.messages.map((m) => (
-          <Message key={m.message_id} m={m} s={s} />
-        ))}
-        {typing.length > 0 && (
-          <div className="typing">
-            <span className="typing-dots">
-              <i />
-              <i />
-              <i />
-            </span>
-            {typingText(typing, s)}
-          </div>
-        )}
-        <div ref={end} />
-      </div>
-      <Composer placeholder="Responder en el hilo…" onSend={onSend} />
-    </section>
-  )
-}
-
-function MetricsPanel({ met }: { met: NonNullable<State['metrics'][string]> }) {
+function MetricsStrip({ met }: { met: NonNullable<State['metrics'][string]> }) {
   const max = Math.max(...Object.values(met.per_node), 1)
   return (
     <div className="metrics">
-      <div className="metric">
-        <div className="metric-label">Latencia total</div>
-        <div className="metric-value mono">{(met.total_ms / 1000).toFixed(1).replace('.', ',')} s</div>
-      </div>
-      <div className="metric">
-        <div className="metric-label">Bytes a internet</div>
-        <div className="metric-value mono ok">{met.bytes_out_internet}</div>
-      </div>
-      <div className="metric wide">
-        <div className="metric-label">Por nodo · {met.task_id}</div>
-        {Object.entries(met.per_node).map(([n, ms]) => (
-          <div key={n} className="bar-row mono small">
-            <span>{n}</span>
-            <span className="bar">
-              <span style={{ width: `${(ms / max) * 100}%` }} />
-            </span>
-            <span className="muted">{ms} ms</span>
-          </div>
-        ))}
+      <div className="col metrics-inner">
+        <div className="metric">
+          <div className="metric-label">Latencia total</div>
+          <div className="metric-value mono">{(met.total_ms / 1000).toFixed(1).replace('.', ',')} s</div>
+        </div>
+        <div className="metric">
+          <div className="metric-label">Bytes a internet</div>
+          <div className="metric-value mono ok">{met.bytes_out_internet}</div>
+        </div>
+        <div className="metric wide">
+          <div className="metric-label">Por nodo · {met.task_id}</div>
+          {Object.entries(met.per_node).map(([n, ms]) => (
+            <div key={n} className="bar-row mono small">
+              <span>{n}</span>
+              <span className="bar">
+                <span style={{ width: `${(ms / max) * 100}%` }} />
+              </span>
+              <span className="muted">{ms} ms</span>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   )
@@ -311,24 +485,24 @@ function MetricsPanel({ met }: { met: NonNullable<State['metrics'][string]> }) {
 
 function Composer({ placeholder, onSend }: { placeholder: string; onSend: (t: string) => void }) {
   const [v, setV] = useState('')
-  const send = () => {
-    const t = v.trim()
-    if (!t) return
-    onSend(t)
-    setV('')
-  }
   return (
     <form
+      data-testid="composer"
       className="composer"
       onSubmit={(e) => {
         e.preventDefault()
-        send()
+        const t = v.trim()
+        if (!t) return
+        onSend(t)
+        setV('')
       }}
     >
-      <input value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} />
-      <button type="submit" className="btn" disabled={!v.trim()}>
-        Enviar <kbd>↵</kbd>
-      </button>
+      <div className="col composer-inner">
+        <input value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} />
+        <button type="submit" className="btn" disabled={!v.trim()}>
+          Enviar <kbd>↵</kbd>
+        </button>
+      </div>
     </form>
   )
 }

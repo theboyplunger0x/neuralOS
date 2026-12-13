@@ -13,7 +13,18 @@ export type State = {
 
 const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [] }
 
-function reduce(s: State, e: CoordEvent): State {
+/** Acciones solo de la UI (el §9 no define reacciones ui → coord). */
+export type LocalAction = { type: 'local.reaction.toggle'; message_id: string; emoji: string; author_id: string }
+
+function reduce(s: State, e: CoordEvent | LocalAction): State {
+  if (e.type === 'local.reaction.toggle') {
+    const cur = s.reactions[e.message_id] ?? []
+    const mine = cur.some((r) => r.emoji === e.emoji && r.author_id === e.author_id)
+    const next = mine
+      ? cur.filter((r) => !(r.emoji === e.emoji && r.author_id === e.author_id))
+      : [...cur, { message_id: e.message_id, emoji: e.emoji, author_id: e.author_id }]
+    return { ...s, reactions: { ...s.reactions, [e.message_id]: next } }
+  }
   if (s.seen.includes(e.id)) return s
   s = { ...s, seen: [...s.seen.slice(-499), e.id] }
   switch (e.type) {
@@ -54,11 +65,13 @@ function reduce(s: State, e: CoordEvent): State {
       }
     case 'metrics':
       return e.thread_id ? { ...s, metrics: { ...s.metrics, [e.thread_id]: e.payload } } : s
+    default:
+      return s
   }
 }
 
 export function useCoord(src: DataSource) {
   const [state, dispatch] = useReducer(reduce, initial)
   useEffect(() => src.connect(dispatch), [src])
-  return state
+  return [state, dispatch] as const
 }
