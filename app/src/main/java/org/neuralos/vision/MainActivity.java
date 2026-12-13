@@ -133,7 +133,7 @@ public final class MainActivity extends ComponentActivity {
             });
             bar.addView(button, new LinearLayout.LayoutParams(dp(44), dp(48)));
         }
-        TextView brand = text("Neural", 20, Color.WHITE);
+        TextView brand = text("neural", 20, Color.WHITE);
         brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         bar.addView(brand, new LinearLayout.LayoutParams(0, dp(68), 1));
         TextView update = text("Updates", 13, MUTED);
@@ -216,7 +216,7 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout target = newPage(HOME, slide);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = text("Neural", 20, Color.WHITE);
+        TextView brand = text("neural", 20, Color.WHITE);
         top.addView(brand, new LinearLayout.LayoutParams(0, dp(68), 1));
         Glyph settings = new Glyph(this, Glyph.DEVICE);
         settings.setContentDescription("Device settings");
@@ -233,39 +233,23 @@ public final class MainActivity extends ComponentActivity {
         label.setLetterSpacing(.12f);
         label.setPadding(0, 0, 0, dp(14));
         target.addView(label);
-        LinearLayout capability = new LinearLayout(this);
-        capability.setGravity(Gravity.CENTER_VERTICAL);
-        capability.setPadding(dp(12), dp(14), dp(16), dp(14));
-        capability.setBackground(surface(0xFF191B1F, 14, 0xFF303236));
-        capability.addView(new Glyph(this, Glyph.CAMERA), new LinearLayout.LayoutParams(dp(44), dp(44)));
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL); words.setPadding(dp(12), 0, 0, 0);
-        words.addView(text("Camera", 18, Color.WHITE));
-        cameraStatus = text(running ? "Active" : modelReady ? "Object detection" : "Loading model…", 12, MUTED);
-        words.addView(cameraStatus);
-        capability.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView open = text("View", 13, Color.WHITE);
-        open.setGravity(Gravity.CENTER);
-        open.setContentDescription("View camera");
-        open.setOnClickListener(v -> { if (modelReady) showCamera(); });
-        capability.addView(open, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        cameraSwitch = new android.widget.Switch(this);
-        cameraSwitch.setShowText(false);
+        CapabilityRow capability = new CapabilityRow(this, Glyph.CAMERA, "Camera");
+        cameraStatus = capability.status;
+        cameraStatus.setText(running ? "Active" : modelReady ? "Object detection" : "Model not loaded");
+        capability.action.setContentDescription("View camera");
+        capability.action.setOnClickListener(v -> { if (modelReady) showCamera(); });
+        cameraSwitch = capability.toggle;
         cameraSwitch.setContentDescription("Camera enabled");
         cameraSwitch.setEnabled(modelReady);
         cameraSwitch.setChecked(running);
-        cameraSwitch.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
-        cameraSwitch.setTrackTintList(new android.content.res.ColorStateList(
-            new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}}, new int[]{0xFF888B90, 0xFF3B3E43}));
         cameraSwitch.setOnCheckedChangeListener((view, checked) -> {
             if (syncingCameraUi) return;
             if (checked) requestCamera(); else stopCamera();
         });
-        capability.addView(cameraSwitch, new LinearLayout.LayoutParams(dp(56), dp(48)));
-        target.addView(capability, new LinearLayout.LayoutParams(-1, -2));
+        target.addView(capability);
         codePanel.addTo(target);
         spacer(target, 1.5f);
-        TextView footer = text("EfficientDet Lite0 · On device", 12, MUTED);
+        TextView footer = text("On device", 12, MUTED);
         footer.setPadding(0, 0, 0, dp(32));
         target.addView(footer);
     }
@@ -650,6 +634,7 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onStop() { resumed = false; codePanel.stop(); if (running) stopCamera(); super.onStop(); }
     @Override protected void onDestroy() {
         destroyed = true; operation++;
+        codePanel.destroy();
         if (updates != null) updates.destroy();
         if (running) stopCamera();
         if (heartbeat != null) heartbeat.cancel(false);
