@@ -39,11 +39,18 @@ const ASK_RE = /\b(que|qué) (ves|ven|hay|se ve|estas viendo|detectas)\b|\bhay (
 
 const SEARCH_RE = /\b(busco|buscando|buscar|busca|buscame|donde (esta|estan|quedo|quedaron|deje|puse)|perdi|no encuentro|encontra(me|s)?|ubica(me)?)\b/
 
+// Explicit programming requests must not become camera commands because their examples
+// contain COCO labels or quoted surveillance instructions.
+function isCodeRequest(text) {
+  return /\b(write|create|implement|generate|debug|refactor|test|explain|review|fix)\b[^.!?\n]{0,100}\b(python|javascript|typescript|function|code|script|program|unit tests?)\b|\b(escrib[ií]|escribe|cre[aá]|implement[aá]|gener[aá]|correg[ií]|explic[aá]|revis[aá])\b[^.!?\n]{0,100}\b(c[oó]digo|funci[oó]n|script|programa|tests?|python|javascript|typescript)\b/i.test(norm(text))
+}
+
 /**
  * Parser sin Ollama: regex + diccionario. Se aplica ANTES que Ollama. Con algún nodo conectado, un mensaje
  * que nombra un objeto COCO nunca es chat puro: es ask (preguntar al nodo; si no está a la vista, vigilancia).
  */
 export function fallbackIntent(text, { hasNodes = false } = {}) {
+  if (isCodeRequest(text)) return { intent: 'chat', label: null, source: 'dict' }
   const t = norm(text)
   const label = dictLabel(text)
   if (WATCH_RE.test(t) && label) return { intent: 'watch', label, source: 'dict' }
@@ -65,7 +72,7 @@ label: el objeto en inglés COCO (person, backpack, cell phone, cup, bottle, lap
  */
 export async function parseIntent(text, llm, timeoutMs = 5000, { hasNodes = false } = {}) {
   const fb = fallbackIntent(text, { hasNodes })
-  if (fb.intent !== 'chat' || !llm) return fb
+  if (isCodeRequest(text) || fb.intent !== 'chat' || !llm) return fb
   let raw
   try {
     raw = await Promise.race([llm(text), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), timeoutMs))])

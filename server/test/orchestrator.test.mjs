@@ -97,3 +97,19 @@ test('visibleIn: solo reportes frescos con conf ≥ 0.5', () => {
   assert.equal(visibleIn(r, 'cup', 25_000), null) // viejo: sin señal
   assert.equal(visibleIn(null, 'cup', 0), null)
 })
+
+
+test('programming requests containing camera labels never query nodes or create watches', async () => {
+  const never = () => { throw new Error('camera classifier must not run') }
+  for (const text of [
+    '@neural Write a Python function called summarize_reports(reports). Count reports containing "person" for each device.',
+    'Create a function that returns "watch person" and include three tests.',
+    'Escribí una función Python que cuente reportes de persona y mochila',
+    'Generá código que diga "avisame cuando veas una persona"',
+    'Explain this Python function: find_person(reports)',
+  ]) {
+    assert.deepEqual(await parseIntent(text, never, 100, { hasNodes: true }), { intent: 'chat', label: null, source: 'dict' })
+  }
+  assert.equal((await parseIntent('avisame cuando veas una persona', never, 100, {hasNodes:true})).intent, 'watch')
+  assert.equal((await parseIntent('¿hay una persona?', never, 100, {hasNodes:true})).intent, 'ask')
+})
