@@ -141,7 +141,7 @@ function Sidebar({s,threads,sel,onSelect,collapsed,onConnect}: {s:State;threads:
         {Object.values(s.watches).reverse().map(w=><button key={w.watch_id} className={`nav-item watch ${w.state}`} onClick={()=>onSelect({kind:'thread',id:w.thread_id})}><span className={`dot ${w.state==='fired'?'fired':'looking'}`}/><span className="chat-title">{w.label} <span className="muted small">{w.label_es}</span></span><span className="small muted mono">{w.state==='fired' ? `${memberName(s.members[w.fired_by??''])} ${Math.round((w.confidence??0)*100)}%` : 'active'}</span></button>)}
         {!Object.keys(s.watches).length && <div className="nav-empty small">Try “avisame cuando veas una mochila”</div>}
       </nav>
-      <nav className="nav" aria-label="Members"><div className="nav-title">Members <span>{members.filter(m=>m.status!=='offline').length}/{members.length}</span></div>
+      <nav className="nav" aria-label="Members" hidden={!members.length}><div className="nav-title">Members <span>{members.filter(m=>m.status!=='offline').length}/{members.length}</span></div>
         {members.map(m=><button key={m.id} className={`member ${active('member',m.id)?'active':''}`} onClick={()=>onSelect({kind:'member',id:m.id})}><Avatar m={m}/><span className="member-main"><span className="member-name">{memberName(m)}</span><span className={`member-status ${m.status}`}>{m.kind==='bot'?'Coordinator':m.kind==='human'?'Person':statusText(m)}{m.kind==='node' && s.reports[m.id] && (m.status==='online'||m.status==='looking') && <span className="dets"> · {labelsOf(s.reports[m.id])||'nothing'}</span>}</span></span>{m.battery!=null && <Battery v={m.battery}/>}</button>)}
       </nav>
       <nav className="nav" aria-label="Map" hidden={!Object.keys(s.map?.zones??{}).length}><div className="nav-title">Map</div>
@@ -197,7 +197,7 @@ function ChannelView({ s, threads, onThread, onSend, fresh = false, onConnect }:
                 <Avatar m={root && s.members[root.author_id]} />
                 <span className="thread-card-main">
                   <span className="thread-card-top">
-                    <span className="strong">{(root && s.members[root.author_id]?.name) ?? 'Unknown'}</span>
+                    <span className="strong">{(root && s.members[root.author_id]?.name) ?? (root?.author_id==='fior'?'You':root?.author_id==='neuralos'?'neural':'Device')}</span>
                     <span className="muted small mono">{time(t.created_ts)}</span>
                     <Label l={t.label} />
                   </span>
@@ -425,13 +425,13 @@ function Message({ m, s, onMember }: { m: ChatMessage; s: State; onMember: (id: 
   }
   return (
     <div className={`msg ${a?.kind === 'human' ? 'from-user' : 'from-agent'} ${m.meta.to ? 'orch' : ''} ${m.meta.alert ? 'alert' : ''}`} data-testid={m.meta.alert ? 'alert-msg' : m.meta.to ? 'orch-msg' : undefined}>
-      <button className="avatar-btn" onClick={() => onMember(m.author_id)} aria-label={`View ${a ? memberName(a) : m.author_id}`}>
+      <button className="avatar-btn" disabled={!a} onClick={() => onMember(m.author_id)} aria-label={`View ${a ? memberName(a) : m.author_id==='neuralos'?'neural':m.author_id==='fior'?'You':m.author_id}`}>
         <Avatar m={a} />
       </button>
       <div className="msg-main">
         <div className="msg-head">
-          <button className="name-btn strong" onClick={() => onMember(m.author_id)}>
-            {a ? memberName(a) : m.author_id}
+          <button className="name-btn strong" disabled={!a} onClick={() => onMember(m.author_id)}>
+            {a ? memberName(a) : m.author_id==='neuralos'?'neural':m.author_id==='fior'?'You':m.author_id}
           </button>
           {m.meta.to && (
             <>

@@ -42,12 +42,6 @@ const env = (type, payload, extra = {}) => ({ v: 1, type, id: uid('msg'), ts: no
 /** node_id → { name, avatar, slot, device, token, seen, observing, battery }. token/seen/battery solo en memoria:
  * tras reiniciar el server el heartbeat da 401 y el APK se vuelve a registrar (mismo node_id → mismo camN). */
 const nodes = new Map(db.nodes().map((r) => [r.node_id, { name: r.name, avatar: r.avatar, slot: r.slot, device: r.device, token: null, seen: 0, observing: false }]))
-// Hilo por defecto para hablar con neuralos sin @ (se crea una sola vez).
-if (!db.hasThread('th_general')) {
-  const ts = Date.now()
-  db.saveMessage({ message_id: 'm_general_0', thread_id: 'th_general', author_id: 'neuralos', text: 'Hola, soy neuralos. Preguntame qué ven las cámaras (acá no hace falta @).', mentions: [], attachments: [], meta: {} }, ts)
-  db.setTitle('th_general', 'General')
-}
 const reports = new Map(db.latestReports().map((r) => [r.member_id, r])) // member → último reporte (cache del prompt)
 
 /** Guarda en la DB y en el log de eventos. */
@@ -59,9 +53,6 @@ function persist(e) {
 
 /* ───────── miembros ───────── */
 
-const HUMAN = { id: 'fior', name: 'Fior', avatar: 'robot:human', kind: 'human', status: 'online', battery: null }
-const BOT = { id: 'neuralos', name: 'Neural', avatar: 'robot:coordinator', kind: 'bot', status: 'online', battery: null }
-
 function nodeMember(n) {
   const alive = n.seen && now() - n.seen < OFFLINE_MS
   // Vivo (heartbeat) pero sin reportes en NO_SIGNAL_MS → 'stale' ("sin señal").
@@ -72,7 +63,7 @@ function nodeMember(n) {
 }
 
 function members() {
-  const out = [{ ...HUMAN, last_seen: now() }, { ...BOT, last_seen: now() }]
+  const out = []
   // Solo celus registrados (sin placeholders).
   for (const n of [...nodes.values()].sort((a, b) => a.slot - b.slot)) out.push(nodeMember(n))
   return out
@@ -126,7 +117,7 @@ function placeMap() {
 }
 
 function snapshot() {
-  return env('ui.snapshot', { members: members(), threads: db.threads(), map: placeMap(), reports: Object.fromEntries(reports), reactions: db.reactions(), watches: db.watches() })
+  return env('ui.snapshot', { members: members(), threads: db.threads().filter(t => !(t.thread_id === 'th_general' && t.messages.length === 1 && t.messages[0].message_id === 'm_general_0') && !/^@neuralos Respond(?:é)? solamente: (?:Board local funciona\.|app de escritorio lista\.)$/i.test(t.messages[0]?.text ?? '')), map: placeMap(), reports: Object.fromEntries(reports), reactions: db.reactions(), watches: db.watches() })
 }
 
 function onUiMessage(raw) {
