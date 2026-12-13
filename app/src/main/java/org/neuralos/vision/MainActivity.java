@@ -66,7 +66,7 @@ public final class MainActivity extends ComponentActivity {
     private UpdateController updates;
     private ScheduledFuture<?> heartbeat;
     private String nodeId, deviceName;
-    private boolean setupComplete, modelReady, connected, syncingCameraUi, permissionPending;
+    private boolean setupComplete, modelReady, modelInstalled, connected, syncingCameraUi, permissionPending;
     private android.widget.Switch cameraSwitch;
     private TextView cameraStatus;
     private volatile boolean running, destroyed;
@@ -136,6 +136,11 @@ public final class MainActivity extends ComponentActivity {
         TextView brand = text("Neural", 20, Color.WHITE);
         brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         bar.addView(brand, new LinearLayout.LayoutParams(0, dp(68), 1));
+        TextView update = text("Updates", 13, MUTED);
+        update.setGravity(Gravity.CENTER);
+        update.setPadding(dp(12), dp(12), dp(12), dp(12));
+        update.setOnClickListener(v -> updates.show());
+        bar.addView(update, new LinearLayout.LayoutParams(-2, dp(48)));
         TextView tag = text(detail, 11, MUTED);
         bar.addView(tag);
         target.addView(bar);
@@ -173,10 +178,6 @@ public final class MainActivity extends ComponentActivity {
         target.addView(name, new LinearLayout.LayoutParams(-1, dp(56)));
         state = text("", 13, MUTED);
         target.addView(state);
-        TextView diagnose = text("Diagnostics", 13, MUTED);
-        diagnose.setPadding(0, dp(12), 0, dp(12));
-        diagnose.setOnClickListener(v -> diagnostics.show());
-        target.addView(diagnose);
         spacer(target, 1.3f);
         Button next = button("Continue");
         next.setOnClickListener(v -> {
@@ -209,6 +210,8 @@ public final class MainActivity extends ComponentActivity {
         getPreferences(MODE_PRIVATE).edit().putBoolean("setup_complete", true).apply();
         showHome(true);
     }
+    private final CodePanel codePanel = new CodePanel(this);
+
     private void showHome(boolean slide) {
         LinearLayout target = newPage(HOME, slide);
         LinearLayout top = new LinearLayout(this);
@@ -260,6 +263,7 @@ public final class MainActivity extends ComponentActivity {
         });
         capability.addView(cameraSwitch, new LinearLayout.LayoutParams(dp(56), dp(48)));
         target.addView(capability, new LinearLayout.LayoutParams(-1, -2));
+        codePanel.addTo(target);
         spacer(target, 1.5f);
         TextView footer = text("EfficientDet Lite0 · On device", 12, MUTED);
         footer.setPadding(0, 0, 0, dp(32));
@@ -357,7 +361,7 @@ public final class MainActivity extends ComponentActivity {
                     ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(), 0);
                     startHeartbeat(current);
                     if (setupComplete && modelReady) showHome(false);
-                    else { showModel(!setupComplete); if (installed) prepareModel(current); }
+                    else { modelInstalled = installed; showModel(!setupComplete); }
                 });
             } catch (Exception error) {
                 main.execute(() -> {
@@ -389,9 +393,14 @@ public final class MainActivity extends ComponentActivity {
         state.setPadding(0, dp(14), 0, 0);
         target.addView(state);
         spacer(target, 1.3f);
-        action = button(modelReady ? "Continue" : "Download model");
+        TextView diagnose = text("Diagnostics", 13, MUTED);
+        diagnose.setPadding(0, dp(12), 0, dp(12));
+        diagnose.setOnClickListener(v -> diagnostics.show());
+        target.addView(diagnose);
+        action = button(modelReady ? "Continue" : modelInstalled ? "Open model" : "Download model");
         action.setOnClickListener(v -> {
             if (modelReady) completeSetup();
+            else if (modelInstalled) prepareModel(operation);
             else downloadModel();
         });
         target.addView(action, new LinearLayout.LayoutParams(-1, dp(54)));
@@ -638,7 +647,7 @@ public final class MainActivity extends ComponentActivity {
     }
     @Override protected void onResume() { super.onResume(); if (updates != null) updates.onResume(); }
     @Override protected void onStart() { super.onStart(); resumed = true; }
-    @Override protected void onStop() { resumed = false; if (running) stopCamera(); super.onStop(); }
+    @Override protected void onStop() { resumed = false; codePanel.stop(); if (running) stopCamera(); super.onStop(); }
     @Override protected void onDestroy() {
         destroyed = true; operation++;
         if (updates != null) updates.destroy();

@@ -75,3 +75,10 @@ and publishes release.json last. No APK or token is committed. In the desktop
 build, the directory is `~/Library/Application Support/Neural Board Desktop/coordinator/releases`.
 Fior's coordinator needs the same code and a staged APK if phones use his server.
 An update is not automatically published by a Git push.
+
+Version 0.5.6 (code 11) exposes Updates in the onboarding header, including the
+model step. Connecting with a verified model already on disk now shows Open model
+instead of immediately starting native initialization. This allows updating or
+sharing diagnostics before loading the detector. Older APKs that crash before
+reaching their Updates entry require one in-place installation from the APK file;
+changes cannot be injected into an already-installed binary remotely.
