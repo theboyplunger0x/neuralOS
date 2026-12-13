@@ -134,10 +134,10 @@ function Sidebar({s,threads,sel,onSelect,collapsed,onConnect}: {s:State;threads:
     </nav>
     {!collapsed && <>
       <nav className="nav" aria-label="Conversations"><div className="nav-title">Conversations</div>
-        {threads.map(t=><button key={t.thread_id} className={`nav-item chat ${active('thread',t.thread_id)?'active':''}`} onClick={()=>onSelect({kind:'thread',id:t.thread_id})}><span className={`label-dot ${labelClass(t.label)}`}/><span className="chat-title">{titleOf(t).replace(/@neuralos\s*/ig,'')}</span>{Object.values(s.watches).some(w=>w.thread_id===t.thread_id && w.state==='fired') && <span className="bell" title="Watch triggered" aria-label="Watch triggered"/>}</button>)}
+        {threads.map(t=><button key={t.thread_id} className={`nav-item chat ${active('thread',t.thread_id)?'active':''}`} onClick={()=>onSelect({kind:'thread',id:t.thread_id})}><span className={`label-dot ${labelClass(t.label)}`}/><span className="chat-title">{titleOf(t).replace(/@neuralos\s*/ig,'')}</span>{Object.values(s.watches).some(w=>w.thread_id===t.thread_id && w.state==='fired') && <span className="bell" title="Alert triggered" aria-label="Alert triggered"/>}</button>)}
 
       </nav>
-      <nav className="nav" aria-label="Watches" data-testid="watches"><div className="nav-title">Watches <span>{Object.values(s.watches).filter(w=>w.state==='active').length} active</span></div>
+      <nav className="nav" aria-label="Alerts" data-testid="watches"><div className="nav-title">Alerts <span>{Object.values(s.watches).filter(w=>w.state==='active').length} active</span></div>
         {Object.values(s.watches).reverse().map(w=><button key={w.watch_id} className={`nav-item watch ${w.state}`} onClick={()=>onSelect({kind:'thread',id:w.thread_id})}><span className={`dot ${w.state==='fired'?'fired':'looking'}`}/><span className="chat-title">{w.label} <span className="muted small">{w.label_es}</span></span><span className="small muted mono">{w.state==='fired' ? `${memberName(s.members[w.fired_by??''])} ${Math.round((w.confidence??0)*100)}%` : 'active'}</span></button>)}
         {!Object.keys(s.watches).length && <div className="nav-empty small">Try “avisame cuando veas una mochila”</div>}
       </nav>
@@ -666,7 +666,7 @@ function Harness({ s }: { s: State }) {
             ))}
           </div>
           <div className="card">
-            <div className="metric-label">Watches</div>
+            <div className="metric-label">Alerts</div>
             <div className="small">{h.watches.active} active · {h.watches.fired} triggered</div>
             <div className="small muted">{h.threads} conversations · {h.events} events in SQLite</div>
           </div>
