@@ -517,6 +517,12 @@ public final class MainActivity extends ComponentActivity {
             }
             report.put("timestamp_ms", System.currentTimeMillis()).put("inference_ms", elapsed)
                 .put("image_width", frame.getWidth()).put("image_height", frame.getHeight()).put("objects", objects);
+            try {
+                JSONObject capture = FrameCapture.encode(frame);
+                if (capture != null) report.put("capture", capture);
+            } catch (Exception | OutOfMemoryError error) {
+                android.util.Log.w("neural-capture", "Report sent without capture", error);
+            }
         } catch (Exception error) { reportPending.set(false); return; }
         int current = operation;
         network.execute(() -> {

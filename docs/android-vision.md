@@ -87,3 +87,31 @@ passed; reproducing the physical A02 failure and reading its report remain pendi
 Install over the existing same-signature APK to retain its downloaded model and
 node identity. If the installed APK uses another signing key, do not uninstall it
 to force this update; first arrange a build signed by that key.
+
+## Temporary report captures (0.5.4 / code 9)
+
+New APK reports optionally include `capture: { jpeg: "<base64>" }` from the exact
+frame used for detection, even when the camera view is not open. JPEGs are at most
+480 pixels on the longest side and 40 KiB; an oversized frame is retried at 320
+pixels. A report can omit its image if encoding fails. Reporting remains bounded
+to approximately once per second, with one pending report and no frame backlog.
+This is report evidence, not live streaming.
+
+The coordinator validates the JPEG and keeps the latest frame per device in RAM.
+When a camera answers a question, or its report triggers an alert, that exact
+report's image is attached to its message with the device name and timestamp.
+Reports older than 10 seconds cannot supply a new attachment. Selected images
+expire after 10 minutes, are capped at 128, and disappear on coordinator restart.
+Only attachment metadata is persisted; images do not enter SQLite or event logs.
+The UI shows an unavailable/expired state when an image is no longer accessible.
+Older APKs remain compatible but cannot provide captures.
+
+Both the APK and the coordinator/UI must be updated, including Fior's coordinator
+if the phones are connected there. The A02 native initialization crash is still
+under investigation; adding report captures does not fix that separate issue.
+
+Validation: capture encoding and decoding on an Android emulator; coordinator
+HTTP/WebSocket flow from authenticated report to a question's camera response and
+an alert attachment; freshness/expiry/malformed input tests; UI build and APK lint.
+The small server JPEG test fixture is derived from the existing Google dogs.jpg
+fixture cited above. Physical-phone report delivery remains to be tested.

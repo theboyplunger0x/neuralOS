@@ -30,7 +30,7 @@ export type Member = {
   last_report?: number | null
 }
 
-export type Attachment = { kind: 'image'; b64: string; caption: string }
+export type Attachment = { kind: 'image'; b64?: string; url?: string; caption: string; timestamp_ms?:number }
 
 /** chat.message payload */
 export type ChatMessage = {

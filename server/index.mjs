@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { openModelSettings } from './models.mjs'
+import { openCaptures } from './captures.mjs'
 import { openProfile } from './profile.mjs'
 import { openDb } from './db.mjs'
 import { openTaskBoard } from './board.mjs'
@@ -41,6 +42,7 @@ async function checkModel() {
 }
 
 
+const captures=openCaptures()
 const AVATARS = Array.from({ length: 8 }, (_, index) => `robot:${index}`)
 /** Calibración del lugar (§7). Al UI solo se manda lo de cámaras registradas: vacío hasta que se registre un celu. */
 const MAP_CONFIG = {
@@ -293,8 +295,8 @@ function pending(thread_id) {
 }
 
 /** Mensaje persistido + en vivo. `message_id` para reemplazar uno existente (ej. el 'pensando…'). */
-function say(thread_id, author_id, text, meta = {}, message_id = uid('m')) {
-  const ev = env('chat.message', { message_id, thread_id, author_id, text, mentions: mentions(text), attachments: [], meta }, { thread_id, from: author_id.startsWith('cam') ? `node:${author_id}` : 'coord' })
+function say(thread_id, author_id, text, meta = {}, message_id = uid('m'), attachments = []) {
+  const ev = env('chat.message', { message_id, thread_id, author_id, text, mentions: mentions(text), attachments, meta }, { thread_id, from: author_id.startsWith('cam') ? `node:${author_id}` : 'coord' })
   persist(ev)
   broadcast(ev)
   return ev.payload
@@ -385,8 +387,9 @@ async function askNodes(thread_id, question, lbl, msg) {
     say(thread_id, 'neuralos', '¿qué ves?', { to: c.id }, first ? msg.message_id : undefined)
     first = false
     await sleep(300)
-    const d = describeReport(reports.get(c.id), now())
-    say(thread_id, c.id, d.text, { to: 'neuralos', report_fresh: d.fresh })
+    const report=reports.get(c.id)
+    const d = describeReport(report, now())
+    say(thread_id,c.id,d.text,{to:'neuralos',report_fresh:d.fresh},undefined,d.fresh?captures.attach(c.id,report,c.name):[])
     answers.push(`${c.name}${c.status === 'offline' ? ' (offline)' : ''}: ${d.text}`)
   }
   if (lbl) {
@@ -427,7 +430,7 @@ function checkWatches(memberId, objects) {
     const pct = Math.round(confidence * 100)
     const cam = nodeName(memberId)
     db.logEvent(env('watch.fired', w, { thread_id: w.thread_id }))
-    say(w.thread_id, memberId, `vi ${w.label} (${pct}%)`, { to: 'neuralos', watch_id: w.watch_id })
+    say(w.thread_id,memberId,`vi ${w.label} (${pct}%)`,{to:'neuralos',watch_id:w.watch_id},undefined,captures.attach(memberId,reports.get(memberId),cam))
     say(w.thread_id, 'neuralos', `🔔 Vi ${labelEs(w.label)} en la cámara del ${cam} (${pct}%).`, { alert: true, watch_id: w.watch_id })
     label(w.thread_id, 'encontrado')
     broadcast(env('watch.update', w, { thread_id: w.thread_id }))
@@ -486,6 +489,12 @@ const tokenOk = (n, header) => {
 
 const server = createServer((req, res) => {
   const path = (req.url || '').split('?')[0]
+  if(req.method==='GET' && /^\/v1\/captures\/[a-f0-9-]{36}$/.test(path)) {
+    const data=captures.get(path.split('/').at(-1))
+    if(!data)return send(res,410,{error:'Capture expired'})
+    res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+    return res.end(data)
+  }
   if (req.method === 'GET' && path === '/v1/board/tasks') {
     void taskBoard.list().then((tasks) => send(res, 200, { tasks })).catch(() => send(res, 503, { error: 'Task board unavailable' }))
     return
@@ -552,6 +561,7 @@ const server = createServer((req, res) => {
             .filter((o) => o && typeof o.label === 'string')
             .map((o) => ({ label: o.label.slice(0, 64), confidence: Number(o.confidence) || 0, box: Array.isArray(o.box) ? o.box.slice(0, 4).map(Number) : [] })),
         }
+        r.capture_id=captures.receive(n.name,body.capture)
         reports.set(n.name, r)
         db.saveReport(node_id, r)
         broadcast(env('node.report', r, { from: `node:${node_id}` }))

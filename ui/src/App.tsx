@@ -496,6 +496,13 @@ function Rich({ text }: { text: string }) {
 
 const imgSrc = (b64: string) => `data:${b64.startsWith('PHN2') ? 'image/svg+xml' : 'image/jpeg'};base64,${b64}`
 
+function CaptureImage({b64,url,caption}: {b64?:string;url?:string;caption:string}) {
+  const [expired,setExpired]=useState(false)
+  const src=b64?imgSrc(b64):url?.startsWith('/v1/captures/')?url:undefined
+  if(expired||!src)return <div className="capture-expired">Capture unavailable or expired</div>
+  return <img src={src} alt={caption} onError={()=>setExpired(true)}/>
+}
+
 function Message({ m, s, onMember }: { m: ChatMessage; s: State; onMember: (id: string) => void }) {
   const a = s.members[m.author_id]
   const reactions = s.reactions[m.message_id] ?? []
@@ -531,8 +538,8 @@ function Message({ m, s, onMember }: { m: ChatMessage; s: State; onMember: (id: 
         </div>
         {m.attachments.map((at, i) => (
           <figure key={i} className="attachment">
-            <img src={imgSrc(at.b64)} alt={at.caption} />
-            <figcaption className="mono small muted">{at.caption}</figcaption>
+            <CaptureImage b64={at.b64} url={at.url} caption={at.caption}/>
+            <figcaption className="mono small muted">{at.caption}{at.timestamp_ms ? ` · ${new Date(at.timestamp_ms).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})}` : ''}</figcaption>
           </figure>
         ))}
         <div className="reactions">
