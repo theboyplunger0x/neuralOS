@@ -21,7 +21,7 @@ function Icon({name}: {name: IconName}) {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>
 }
 function Mark() {
-  return <span className="neural-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path fill="currentColor" d="M13 34V15h6v3c2-3 5-4 8-3 6 1 8 4 8 10v9h-6v-9c0-4-1-5-4-5-4 0-6 2-6 6v8z"/></svg></span>
+  return <span className="neural-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path fill="currentColor" d="M13 34V15h6v3C21 15 24 14 27 14C33 14 36 18 36 25V34H30V25C30 21 28 20 25 20C21 20 19 23 19 26V34Z"/></svg></span>
 }
 const memberName = (member?: Member) => member?.kind === 'bot' ? 'neural' : member?.name ?? 'Device'
 
