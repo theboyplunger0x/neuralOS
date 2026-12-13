@@ -93,3 +93,12 @@ devices. The coordinator queries Ollama `/api/ps` at startup, after warm-up, and
 every 15 seconds. Its profile shows the configured model and whether it is loaded,
 not loaded, or unavailable. An available coordinator process does not imply that
 its model is loaded. No sample human or greeting thread is seeded.
+
+### Coordinator model selection
+
+Open the coordinator member profile to select a model from Ollama's installed
+catalog. Refresh reads `/api/tags`; selection validates that the name is installed,
+persists it in `model.json`, and warms the chosen model locally. The saved choice
+is reused at restart. No model download is triggered by this selector. Switching
+is blocked while a coordinator task or model warm-up is in progress. Existing
+local model files are left untouched. Runtime model failures remain visible.

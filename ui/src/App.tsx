@@ -253,6 +253,48 @@ function ChannelView({ s, threads, onThread, onSend, fresh = false, onConnect }:
   )
 }
 
+function CoordinatorModel() {
+  const [models,setModels]=useState<{name:string;size:number}[]>([])
+  const [selected,setSelected]=useState('')
+  const [choice,setChoice]=useState('')
+  const [loaded,setLoaded]=useState(false)
+  const [loading,setLoading]=useState(false)
+  const [saving,setSaving]=useState(false)
+  const [error,setError]=useState('')
+  const [ready,setReady]=useState(false)
+  const refresh=async()=>{
+    try {
+      const response=await fetch('/v1/models')
+      const data=await response.json()
+      if(!response.ok)throw new Error(data.error??'Ollama unavailable')
+      setModels(data.models);setSelected(data.selected);setLoading(data.loading);setLoaded(data.loaded)
+      setChoice(current=>current||data.selected);setError('');setReady(true)
+    } catch(error) {setReady(true);setError(error instanceof Error?error.message:'Could not load models')}
+  }
+  useEffect(()=>{void refresh()},[])
+  useEffect(()=>{
+    if(!loading)return
+    const timer=setInterval(()=>void refresh(),2000)
+    return ()=>clearInterval(timer)
+  },[loading])
+  return <div className="card coordinator-model"><label className="metric-label" htmlFor="coordinator-model">Local model</label>
+    {models.length>0 ? <><select id="coordinator-model" value={choice} disabled={saving||loading} onChange={event=>setChoice(event.target.value)}>
+      {!models.some(m=>m.name===choice)&&<option value={choice} disabled>{choice} · not installed</option>}
+      {models.map(m=><option key={m.name} value={m.name}>{m.name} · {(m.size/1e9).toFixed(1)} GB</option>)}
+    </select><button className="outline-button" disabled={saving||loading||(choice===selected&&loaded)||!models.some(m=>m.name===choice)} onClick={async()=>{
+      setSaving(true);setError('')
+      try {
+        const response=await fetch('/v1/models/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:choice})})
+        const data=await response.json();if(!response.ok)throw new Error(data.error??'Could not change model')
+        setSelected(data.selected);setLoading(true)
+      } catch(error) {setError(error instanceof Error?error.message:'Could not change model')} finally {setSaving(false)}
+    }}>{saving||loading?'Loading…':'Use model'}</button></> : <p className="small muted">{ready?'No local models installed.':'Checking models…'}</p>}
+    {ready&&!models.length&&!error&&<p className="small muted">Install a model in Ollama, then refresh.</p>}
+    <button className="outline-button" disabled={saving||loading} onClick={()=>void refresh()}>Refresh</button>
+    {error&&<p role="alert" className="small">{error}</p>}
+  </div>
+}
+
 function MemberView({ m, s, onThread, onEditProfile }: { m: Member; s: State; onThread: (id: string) => void; onEditProfile?:()=>void }) {
   const zones = (s.map?.cameras[m.id]?.sees ?? []).map((x) => `${x.zone} · ${s.map?.zones[x.zone] ?? '?'} (x ${x.x[0]}–${x.x[1]})`)
   const msgs = s.threads.flatMap((t) => t.messages.filter((x) => x.author_id === m.id).map((x) => ({ t, x }))).reverse()
@@ -271,6 +313,7 @@ function MemberView({ m, s, onThread, onEditProfile }: { m: Member; s: State; on
             {onEditProfile&&<button className="outline-button" onClick={onEditProfile}>Edit profile</button>}
             {m.battery != null && <Battery v={m.battery} />}
           </div>
+          {m.kind==='bot'&&<CoordinatorModel/>}
           {zones.length > 0 && (
             <div className="card">
               <div className="metric-label">Coverage</div>

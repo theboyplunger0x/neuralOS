@@ -5,6 +5,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
+import { openModelSettings } from './models.mjs'
 import { openProfile } from './profile.mjs'
 import { openDb } from './db.mjs'
 import { openTaskBoard } from './board.mjs'
@@ -15,12 +16,15 @@ const HOST = process.env.HOST || '127.0.0.1'
 // 8787 (spec) es de otro proyecto en este host (longtail): neuralOS usa 8797. Público vía Tailscale Funnel → 8797.
 const PORT = Number(process.env.PORT || 8797)
 const OLLAMA_URL = (process.env.OLLAMA_URL || 'http://100.116.98.70:11434').replace(/\/+$/, '')
-const MODEL = process.env.OLLAMA_MODEL || 'qwen3.5:2b'
-if (/qwen3\.5:4b/.test(MODEL)) throw new Error('qwen3.5:4b no: la Mac no lo banca. Usá qwen3.5:2b.')
+let MODEL = process.env.OLLAMA_MODEL || 'qwen3.5:2b'
+let activeRequests=0
+let warming=false
 const OFFLINE_MS = 15_000 // heartbeat del APK cada 5 s
 const NO_SIGNAL_MS = 10_000 // reportes ~1/s: 10 s sin reporte = sin señal
 const DATA = process.env.NEURAL_DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), 'data')
 const db = openDb(process.env.NEURALOS_DB || join(DATA, 'neuralos.db'))
+const modelSettings=openModelSettings(process.env.NEURALOS_DB?process.env.NEURALOS_DB+'.model.json':join(DATA,'model.json'),MODEL,OLLAMA_URL)
+MODEL=modelSettings.current()
 const taskBoard = openTaskBoard(process.env.NEURALOS_DB ? process.env.NEURALOS_DB + '.board' : join(DATA, 'board'))
 const profile = openProfile(process.env.NEURALOS_DB ? process.env.NEURALOS_DB+'.profile.json' : join(DATA,'profile.json'))
 const modelState = {reachable:false,loaded:false,checkedAt:0}
@@ -80,7 +84,7 @@ function nodeMember(n) {
 function members() {
   const person=profile.get()
   const out = person ? [{...person,last_seen:now()}] : []
-  out.push({id:'neuralos',name:'neural',avatar:'robot:coordinator',kind:'bot',status:modelState.loaded?'online':'offline',battery:null,last_seen:modelState.checkedAt,model:MODEL,detail:modelState.loaded?'Model loaded':modelState.reachable?'Model not loaded':modelState.checkedAt?'Model unavailable':'Checking model'})
+  out.push({id:'neuralos',name:'neural',avatar:'robot:coordinator',kind:'bot',status:modelState.loaded?'online':'offline',battery:null,last_seen:modelState.checkedAt,model:MODEL,detail:warming?'Loading model':modelState.loaded?'Model loaded':modelState.reachable?'Model not loaded':modelState.checkedAt?'Model unavailable':'Checking model'})
   // Solo celus registrados (sin placeholders).
   for (const n of [...nodes.values()].sort((a, b) => a.slot - b.slot)) out.push(nodeMember(n))
   return out
@@ -163,7 +167,10 @@ function onUiMessage(raw) {
   }
   // En el canal hace falta @neuralos; en un hilo nuevo o con neuralos, responde siempre.
   const withBot = prev && (prev.length === 0 || prev.some((x) => x.author_id === 'neuralos' || x.mentions.includes('neuralos')))
-  if (/@neuralos\b/i.test(text) || withBot) void handleBot(thread_id, text)
+  if (/@neuralos\b/i.test(text) || withBot) {
+    activeRequests++
+    void handleBot(thread_id,text).catch(error=>broadcast(env('ui.notice',{thread_id,text:error.message}))).finally(()=>activeRequests--)
+  }
 }
 
 const threadMeta = (id) => {
@@ -444,12 +451,14 @@ function harnessInfo() {
 }
 
 async function warmup() {
+  warming=true
+  const requestedModel=MODEL
   const t0 = now()
   try {
     const res = await fetch(`${OLLAMA_URL}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, stream: false, think: false, keep_alive: -1, options: { num_predict: 1 }, messages: [{ role: 'user', content: 'hola' }] }),
+      body: JSON.stringify({ model: requestedModel, stream: false, think: false, keep_alive: -1, options: { num_predict: 1 }, messages: [{ role: 'user', content: 'hola' }] }),
       signal: AbortSignal.timeout(180_000),
     })
     Object.assign(harness, { warmup_ms: now() - t0, warmup_ok: res.ok })
@@ -457,7 +466,7 @@ async function warmup() {
   } catch (e) {
     Object.assign(harness, { warmup_ok: false, last_error: e.message, last_error_ts: now() })
     console.warn(`[ollama] warm-up falló (${OLLAMA_URL}):`, e.message)
-  }
+  } finally {warming=false}
 }
 
 /* ───────── HTTP del APK (contrato de CoordinatorClient / tools/orchestrator.py) ───────── */
@@ -481,6 +490,10 @@ const server = createServer((req, res) => {
     void taskBoard.list().then((tasks) => send(res, 200, { tasks })).catch(() => send(res, 503, { error: 'Task board unavailable' }))
     return
   }
+  if(req.method==='GET' && path==='/v1/models') {
+    void modelSettings.installed().then(models=>send(res,200,{models,selected:MODEL,loading:warming,loaded:modelState.loaded})).catch(error=>send(res,503,{error:error.message,models:[],selected:MODEL}))
+    return
+  }
   if (req.method === 'GET' && path === '/v1/harness') return send(res, 200, harnessInfo())
   if (req.method === 'GET' && path === '/v1/health') return send(res, 200, { orchestrator: 'Neural', protocol: 1 })
   if (req.method !== 'POST' || !path.startsWith('/v1/')) return send(res, 404, { error: 'Not found' })
@@ -488,10 +501,19 @@ const server = createServer((req, res) => {
   if (!(size > 0 && size <= 65536)) return send(res, 413, { error: 'Invalid request size' })
   const chunks = []
   req.on('data', (c) => chunks.push(c))
-  req.on('end', () => {
+  req.on('end', async () => {
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Expected object')
+      if(path==='/v1/models/select') {
+        if(activeRequests||warming)return send(res,409,{error:'Wait for the current task or model loading to finish'})
+        MODEL=await modelSettings.select(body.model)
+        modelState.loaded=false
+        Object.assign(harness,{warmup_ok:null,last_error:null,last_error_ts:null,last_ok_ts:null,last_ttft_ms:null,last_total_ms:null})
+        void warmup().finally(()=>checkModel())
+        broadcast(env('member.update',members().find(m=>m.id==='neuralos')))
+        return send(res,200,{selected:MODEL})
+      }
       if(path === '/v1/profile') {
         const member=profile.save(body)
         broadcast(snapshot())
