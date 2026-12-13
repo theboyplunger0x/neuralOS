@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { openDb } from './db.mjs'
+import { openTaskBoard } from './board.mjs'
 import { buildHistory, coordinatorPrompt, stateSummary } from './context.mjs'
 import { INTENT_PROMPT, WatchMatcher, describeReport, labelEs, parseIntent, visibleIn } from './orchestrator.mjs'
 
@@ -17,10 +18,11 @@ const MODEL = process.env.OLLAMA_MODEL || 'qwen3.5:2b'
 if (/qwen3\.5:4b/.test(MODEL)) throw new Error('qwen3.5:4b no: la Mac no lo banca. Usá qwen3.5:2b.')
 const OFFLINE_MS = 15_000 // heartbeat del APK cada 5 s
 const NO_SIGNAL_MS = 10_000 // reportes ~1/s: 10 s sin reporte = sin señal
-const DATA = join(dirname(fileURLToPath(import.meta.url)), 'data')
+const DATA = process.env.NEURAL_DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), 'data')
 const db = openDb(process.env.NEURALOS_DB || join(DATA, 'neuralos.db'))
+const taskBoard = openTaskBoard(process.env.NEURALOS_DB ? process.env.NEURALOS_DB + '.board' : join(DATA, 'board'))
 
-const AVATARS = ['🔵', '🟣', '🟢', '🟠', '🟡', '🔴', '⚪', '🟤']
+const AVATARS = Array.from({ length: 8 }, (_, index) => `robot:${index}`)
 /** Calibración del lugar (§7). Al UI solo se manda lo de cámaras registradas: vacío hasta que se registre un celu. */
 const MAP_CONFIG = {
   zones: { A: 'puerta', B: 'mesa izquierda', C: 'escenario', D: 'mesa derecha' },
@@ -57,8 +59,8 @@ function persist(e) {
 
 /* ───────── miembros ───────── */
 
-const HUMAN = { id: 'fior', name: 'Fior', avatar: '👤', kind: 'human', status: 'online', battery: null }
-const BOT = { id: 'neuralos', name: 'neuralos', avatar: '🧠', kind: 'bot', status: 'online', battery: null }
+const HUMAN = { id: 'fior', name: 'Fior', avatar: 'robot:human', kind: 'human', status: 'online', battery: null }
+const BOT = { id: 'neuralos', name: 'Neural', avatar: 'robot:coordinator', kind: 'bot', status: 'online', battery: null }
 
 function nodeMember(n) {
   const alive = n.seen && now() - n.seen < OFFLINE_MS
@@ -248,12 +250,14 @@ async function reply(thread_id, { msg = pending(thread_id), extra = '', fallback
     const total = now() - t0
     persist(env('chat.message', { ...msg, text: text.trim(), mentions: mentions(text), meta: { latency_ms: total, ttft_ms: ttft } }, { thread_id }))
     broadcast(env('chat.message', { ...msg, text: text.trim(), mentions: mentions(text), meta: { latency_ms: total, ttft_ms: ttft } }, { thread_id }))
+    Object.assign(harness, { last_ttft_ms: ttft, last_total_ms: total, last_ok_ts: now(), last_error: null })
     console.log(`[ollama] ${MODEL} ttft=${ttft}ms total=${total}ms`)
   } catch (err) {
     const why = ctrl.signal.aborted ? String(ctrl.signal.reason?.message ?? ctrl.signal.reason) : String(err?.message ?? err)
+    Object.assign(harness, { last_error: why, last_error_ts: now() })
     console.warn('[ollama] error:', why)
     if (fallback) return say(thread_id, 'neuralos', fallback, { fallback: true }, msg.message_id)
-    const ev = env('chat.message', { ...msg, text: `⚠️ No pude responder: ${why}${text ? `\n\n(parcial) ${text}` : ''}`, meta: { error: true } }, { thread_id })
+    const ev = env('chat.message', { ...msg, text: `No pude responder: ${why}${text ? `\n\n(parcial) ${text}` : ''}`, meta: { error: true } }, { thread_id })
     persist(ev)
     broadcast(ev)
   } finally {
@@ -298,10 +302,29 @@ async function llmIntent(text) {
   return (await res.json()).message?.content ?? ''
 }
 
+/** Cada pedido al bot es una tarea del Board local (de Marc): se completa con la última respuesta de neuralOS. */
 async function handleBot(thread_id, text) {
+  const task = await taskBoard.start(thread_id, uid('request'), text).catch((err) => {
+    console.error('[board] no pude crear la tarea:', err.message)
+    return null
+  })
+  try {
+    await runBot(thread_id, text)
+    const last = db.messages(thread_id).filter((m) => m.author_id === 'neuralos').at(-1)
+    if (last?.meta?.error) await task?.fail(last.text)
+    else await task?.complete(last?.text ?? 'ok')
+  } catch (err) {
+    console.error('[bot] error:', err)
+    await task?.fail(String(err?.message ?? err)).catch(() => {})
+  }
+  broadcast(env('board.changed', { thread_id }, { thread_id }))
+}
+
+async function runBot(thread_id, text) {
   const msg = pending(thread_id)
   const t0 = now()
   const it = await parseIntent(text, llmIntent, 5000, { hasNodes: nodeList().some((c) => c.status !== 'offline') })
+  harness.last_intent = { ...it, ms: now() - t0, ts: now() }
   console.log(`[intent] ${it.intent} ${it.label ?? '-'} (${it.source}, ${now() - t0} ms) ← ${JSON.stringify(text.slice(0, 80))}`)
   db.logEvent(env('intent', { thread_id, text, ...it, ms: now() - t0 }, { thread_id }))
   if (it.intent === 'watch') return createWatch(thread_id, it.label, msg)
@@ -397,6 +420,21 @@ function checkWatches(memberId, objects) {
   }
 }
 
+/** Estado del harness de IA local para la UI (Overview): modelo, latencias, nodos, vigilancias. */
+const harness = { warmup_ms: null, warmup_ok: null, last_ttft_ms: null, last_total_ms: null, last_ok_ts: null, last_error: null, last_error_ts: null, last_intent: null }
+function harnessInfo() {
+  const ws = db.watches()
+  return {
+    model: MODEL,
+    ollama_url: OLLAMA_URL,
+    ...harness,
+    nodes: nodeList().map((n) => ({ id: n.id, name: n.name, status: n.status, last_report: n.last_report ?? null, objects: (reports.get(n.id)?.objects ?? []).slice(0, 6) })),
+    watches: { active: ws.filter((w) => w.state === 'active').length, fired: ws.filter((w) => w.state === 'fired').length },
+    threads: db.threads().length,
+    events: db.eventCount(),
+  }
+}
+
 async function warmup() {
   const t0 = now()
   try {
@@ -406,8 +444,10 @@ async function warmup() {
       body: JSON.stringify({ model: MODEL, stream: false, think: false, keep_alive: -1, options: { num_predict: 1 }, messages: [{ role: 'user', content: 'hola' }] }),
       signal: AbortSignal.timeout(180_000),
     })
+    Object.assign(harness, { warmup_ms: now() - t0, warmup_ok: res.ok })
     console.log(`[ollama] warm-up ${MODEL}: HTTP ${res.status} en ${now() - t0} ms`)
   } catch (e) {
+    Object.assign(harness, { warmup_ok: false, last_error: e.message, last_error_ts: now() })
     console.warn(`[ollama] warm-up falló (${OLLAMA_URL}):`, e.message)
   }
 }
@@ -429,6 +469,11 @@ const tokenOk = (n, header) => {
 
 const server = createServer((req, res) => {
   const path = (req.url || '').split('?')[0]
+  if (req.method === 'GET' && path === '/v1/board/tasks') {
+    void taskBoard.list().then((tasks) => send(res, 200, { tasks })).catch(() => send(res, 503, { error: 'Task board unavailable' }))
+    return
+  }
+  if (req.method === 'GET' && path === '/v1/harness') return send(res, 200, harnessInfo())
   if (req.method === 'GET' && path === '/v1/health') return send(res, 200, { orchestrator: 'Neural', protocol: 1 })
   if (req.method !== 'POST' || !path.startsWith('/v1/')) return send(res, 404, { error: 'Not found' })
   const size = Number(req.headers['content-length'] || 0)
