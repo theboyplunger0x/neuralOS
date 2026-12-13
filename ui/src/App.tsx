@@ -63,7 +63,7 @@ export default function App() {
         </div>
         <div className="topbar-right">
           <button className="icon-button" aria-label="Network overview" title="Network overview" onClick={()=>setSel({kind:'overview'})}><Icon name="network"/></button>
-          <button className="connection-button" title="Connect devices" onClick={()=>setConnecting(true)}><span className={`dot ${s.connected ? 'online' : 'offline'}`}/><span>{s.connected ? 'Connected' : 'Reconnecting'}</span></button>
+          {!s.connected && <span className="small muted" role="status">Reconnecting…</span>}
           <button className="icon-button" aria-label={theme==='dark' ? 'Use light theme' : 'Use dark theme'} onClick={()=>setTheme(theme==='dark' ? 'light' : 'dark')}><Icon name={theme==='dark' ? 'sun' : 'moon'}/></button>
         </div>
       </header>
@@ -125,7 +125,6 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
 
 function Sidebar({s,threads,sel,onSelect,collapsed,onConnect}: {s:State;threads:Thread[];sel:Sel|null;onSelect:(x:Sel)=>void;collapsed:boolean;onConnect:()=>void}) {
   const members = Object.values(s.members)
-  const nodes = members.filter(m=>m.kind==='node')
   const active = (kind:Sel['kind'],id?:string)=>sel?.kind===kind && (!id || ('id' in sel && sel.id===id))
   return <aside className="sidebar" aria-label="Navigation">
     <div className="sidebar-top"><span className="traffic-space"/></div>
@@ -141,9 +140,8 @@ function Sidebar({s,threads,sel,onSelect,collapsed,onConnect}: {s:State;threads:
       <nav className="nav" aria-label="Members"><div className="nav-title">Members <span>{members.filter(m=>m.status!=='offline').length}/{members.length}</span></div>
         {members.map(m=><button key={m.id} className={`member ${active('member',m.id)?'active':''}`} onClick={()=>onSelect({kind:'member',id:m.id})}><Avatar m={m}/><span className="member-main"><span className="member-name">{memberName(m)}</span><span className={`member-status ${m.status}`}>{m.kind==='bot'?'Coordinator':m.kind==='human'?'Person':m.status==='looking'?'Observing':m.status==='online'?'Available':'Offline'}</span></span>{m.battery!=null && <Battery v={m.battery}/>}</button>)}
       </nav>
-      <nav className="nav" aria-label="Map"><div className="nav-title">Map</div>
+      <nav className="nav" aria-label="Map" hidden={!Object.keys(s.map?.zones??{}).length}><div className="nav-title">Map</div>
         {Object.entries(s.map?.zones??{}).map(([zone,name])=><div className="zone" key={zone}><span className="zone-name">{name}</span><span className="zone-cams">{camsForZone(s,zone).map(id=><button key={id} className="cam-chip" onClick={()=>onSelect({kind:'member',id})}>{s.members[id]?.name??id}</button>)}</span></div>)}
-        {!nodes.length && <button className="nav-item muted" onClick={onConnect}><Icon name="plus"/><span>Connect a device</span></button>}
       </nav>
     </>}
     <button className="sidebar-foot" title="Connect devices" onClick={onConnect}><Icon name="connect"/>{!collapsed && <span>Connect devices</span>}</button>
