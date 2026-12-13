@@ -12,7 +12,7 @@ import { openProfile } from './profile.mjs'
 import { openDb } from './db.mjs'
 import { openTaskBoard } from './board.mjs'
 import { buildHistory, coordinatorPrompt, stateSummary } from './context.mjs'
-import { INTENT_PROMPT, WatchMatcher, describeReport, labelEs, parseIntent, visibleIn } from './orchestrator.mjs'
+import { INTENT_PROMPT, isCodeRequest, WatchMatcher, describeReport, labelEs, parseIntent, visibleIn } from './orchestrator.mjs'
 
 const HOST = process.env.HOST || '127.0.0.1'
 // 8787 (spec) es de otro proyecto en este host (longtail): neuralOS usa 8797. Público vía Tailscale Funnel → 8797.
@@ -223,9 +223,10 @@ function systemPrompt(thread_id) {
 }
 
 /** Respuesta de neuralos con Ollama (streaming). `extra`: contexto extra al system prompt; `fallback`: texto si Ollama falla. */
-async function reply(thread_id, { msg = pending(thread_id), extra = '', fallback = null } = {}) {
+async function reply(thread_id, { msg = pending(thread_id), extra = '', fallback = null, codeRequest = null } = {}) {
   const names = Object.fromEntries(members().map((m) => [m.id, m.name]))
-  const history = buildHistory(db.messages(thread_id), { thread_id, names, skip: msg.message_id })
+  const history = codeRequest !== null ? [{ role: 'user', content: codeRequest }] : buildHistory(db.messages(thread_id), { thread_id, names, skip: msg.message_id })
+  const instructions = codeRequest !== null ? 'You are neural, a local programming assistant. Fulfill the current coding request completely, including requested tests. Return code only when requested. Do not query cameras, create surveillance alerts, or pretend to execute code or delegate to devices.' : systemPrompt(thread_id)
   const t0 = now()
   let ttft = 0
   let text = ''
@@ -236,7 +237,7 @@ async function reply(thread_id, { msg = pending(thread_id), extra = '', fallback
     const res = await fetch(`${OLLAMA_URL}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, stream: true, think: false, keep_alive: -1, options: { temperature: 0.3, num_predict: 200 }, messages: [{ role: 'system', content: systemPrompt(thread_id) + extra }, ...history] }),
+      body: JSON.stringify({ model: MODEL, stream: true, think: false, keep_alive: -1, options: { temperature: 0.3, num_predict: codeRequest !== null ? 1600 : 200 }, messages: [{ role: 'system', content: instructions + extra }, ...history] }),
       signal: ctrl.signal,
     })
     if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`)
@@ -348,7 +349,7 @@ async function runBot(thread_id, text) {
   db.logEvent(env('intent', { thread_id, text, ...it, ms: now() - t0 }, { thread_id }))
   if (it.intent === 'watch') return createWatch(thread_id, it.label, msg)
   if (it.intent === 'ask') return askNodes(thread_id, text, it.label, msg)
-  return reply(thread_id, { msg })
+  return reply(thread_id, { msg, codeRequest: isCodeRequest(text) ? text : null })
 }
 
 const nodeList = () => members().filter((m) => m.kind === 'node')

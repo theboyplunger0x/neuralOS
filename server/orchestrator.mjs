@@ -41,7 +41,7 @@ const SEARCH_RE = /\b(busco|buscando|buscar|busca|buscame|donde (esta|estan|qued
 
 // Explicit programming requests must not become camera commands because their examples
 // contain COCO labels or quoted surveillance instructions.
-function isCodeRequest(text) {
+export function isCodeRequest(text) {
   return /\b(write|create|implement|generate|debug|refactor|test|explain|review|fix)\b[^.!?\n]{0,100}\b(python|javascript|typescript|function|code|script|program|unit tests?)\b|\b(escrib[ií]|escribe|cre[aá]|implement[aá]|gener[aá]|correg[ií]|explic[aá]|revis[aá])\b[^.!?\n]{0,100}\b(c[oó]digo|funci[oó]n|script|programa|tests?|python|javascript|typescript)\b/i.test(norm(text))
 }
 
