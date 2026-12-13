@@ -1,17 +1,16 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { LocalModelSource } from './data/localModel'
+import { CoordSource } from './data/coordSource'
 import type { ChatMessage, Member, Thread, ThreadLabel } from './data/protocol'
-import { useCoord, type LocalAction, type State } from './data/store'
+import { useCoord, type State } from './data/store'
 
-const source = new LocalModelSource()
+const source = new CoordSource()
 const ME = 'fior'
 const PICKER = ['✅', '👀', '👍', '🔥', '❌']
 
 type Sel = { kind: 'channel' } | { kind: 'thread'; id: string } | { kind: 'member'; id: string }
-type Dispatch = (a: LocalAction) => void
 
 export default function App() {
-  const [s, dispatch] = useCoord(source)
+  const s = useCoord(source)
   const [sel, setSel] = useState<Sel | null>(null)
   const threads = useMemo(() => [...s.threads].reverse(), [s.threads]) // más nuevo arriba
 
@@ -69,14 +68,19 @@ export default function App() {
           </div>
           <div className="topbar-right">
             <span className="pill mono" title="IP del coordinador">
-              <span className="dot online" /> coord {source.coordinatorUrl.replace('/ui', '')}
+              <span className={`dot ${s.connected ? 'online' : 'offline'}`} /> coord {s.connected ? 'conectado' : 'desconectado'}
             </span>
+            {s.notices['*'] && (
+              <span className="pill mono warn" data-testid="global-notice">
+                {s.notices['*']}
+              </span>
+            )}
             <span className="pill mono">0 B → internet</span>
           </div>
         </header>
         <ErrorBoundary key={view + (thread?.thread_id ?? member?.id ?? '')}>
           {thread ? (
-            <ThreadView t={thread} s={s} dispatch={dispatch} onSend={(text) => post(text, thread.thread_id)} onMember={(id) => setSel({ kind: 'member', id })} />
+            <ThreadView t={thread} s={s} onSend={(text) => post(text, thread.thread_id)} onMember={(id) => setSel({ kind: 'member', id })} />
           ) : member ? (
             <MemberView m={member} s={s} onThread={(id) => setSel({ kind: 'thread', id })} />
           ) : (
@@ -166,17 +170,21 @@ function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; s
                 {m.name}
                 {m.kind !== 'node' && <span className="badge subtle">{m.kind === 'bot' ? 'bot' : 'humano'}</span>}
               </span>
-              <span className={`member-status ${m.status}`}>{m.status === 'looking' ? 'mirando…' : m.status}</span>
+              <span className={`member-status ${m.status}`}>
+                {m.status === 'looking' ? 'mirando…' : m.status}
+                {s.reports[m.id] && m.status !== 'offline' && <span className="dets"> · {labelsOf(s.reports[m.id]) || 'nada'}</span>}
+              </span>
             </span>
             {m.battery != null && <Battery v={m.battery} />}
           </button>
         ))}
       </nav>
 
-      {s.map && (
+      {
         <nav className="nav">
           <div className="nav-title">Mapa</div>
-          {Object.entries(s.map.zones).map(([z, name]) => (
+          {Object.keys((s.map?.zones ?? {})).length === 0 && <div className="nav-empty muted small">Sin nodos registrados</div>}
+          {Object.entries((s.map?.zones ?? {})).map(([z, name]) => (
             <div key={z} className="zone">
               <span className="mono muted">{z}</span>
               <span className="zone-name">{name}</span>
@@ -190,11 +198,13 @@ function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; s
             </div>
           ))}
         </nav>
-      )}
+      }
       <div className="sidebar-foot mono muted small">Fior · local only</div>
     </aside>
   )
 }
+
+const labelsOf = (r: State['reports'][string]) => [...new Set(r.objects.map((o) => o.label))].slice(0, 3).join(', ')
 
 const camsForZone = (s: State, z: string) =>
   Object.entries(s.map?.cameras ?? {})
@@ -233,7 +243,7 @@ function ChannelView({ s, threads, onThread, onSend }: { s: State; threads: Thre
           })}
         </div>
       </div>
-      <Composer placeholder="Nuevo chat en #escena — probá: @neuralos ¿dónde está la mochila verde?" onSend={onSend} />
+      <Composer disabled={!s.connected} placeholder="@neuralos ¿qué ves en las cámaras?  (en el canal, mencioná a @neuralos para que responda)" onSend={onSend} />
     </section>
   )
 }
@@ -265,6 +275,20 @@ function MemberView({ m, s, onThread }: { m: Member; s: State; onThread: (id: st
               ))}
             </div>
           )}
+          {s.reports[m.id] && (
+            <div className="card">
+              <div className="metric-label">
+                Última detección · {s.reports[m.id].device ?? ''} · {s.reports[m.id].inference_ms} ms · {time(s.reports[m.id].timestamp_ms)}
+              </div>
+              {s.reports[m.id].objects.length === 0 && <div className="mono small muted">nada</div>}
+              {s.reports[m.id].objects.map((o, i) => (
+                <div key={i} className="mono small">
+                  {o.label} {Math.round(o.confidence * 100)}%{' '}
+                  <span className="muted">[{o.box.map((v) => Math.round(v)).join(', ')}]</span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="metric-label section">Mensajes recientes</div>
           {msgs.length === 0 && <p className="muted small">Sin mensajes.</p>}
           {msgs.map(({ t, x }) => (
@@ -285,11 +309,12 @@ function MemberView({ m, s, onThread }: { m: Member; s: State; onThread: (id: st
   )
 }
 
-function ThreadView({ t, s, dispatch, onSend, onMember }: { t: Thread; s: State; dispatch: Dispatch; onSend: (t: string) => void; onMember: (id: string) => void }) {
+function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (t: string) => void; onMember: (id: string) => void }) {
   const end = useRef<HTMLDivElement>(null)
   const typing = s.typing[t.thread_id] ?? []
   const met = s.metrics[t.thread_id]
   const notice = s.notices[t.thread_id]
+  const withBot = t.messages.some((m) => m.author_id === 'neuralos' || m.mentions.includes('neuralos'))
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [t.messages.length, typing.length])
@@ -310,7 +335,7 @@ function ThreadView({ t, s, dispatch, onSend, onMember }: { t: Thread; s: State;
         <div className="col">
           <div className="msg-list">
             {t.messages.map((m) => (
-              <Message key={m.message_id} m={m} s={s} dispatch={dispatch} onMember={onMember} />
+              <Message key={m.message_id} m={m} s={s} onMember={onMember} />
             ))}
           </div>
           {notice && (
@@ -331,7 +356,7 @@ function ThreadView({ t, s, dispatch, onSend, onMember }: { t: Thread; s: State;
           <div ref={end} />
         </div>
       </div>
-      <Composer placeholder="Responder en el chat…" onSend={onSend} />
+      <Composer disabled={!s.connected} placeholder={withBot ? 'Escribile a neuralos (acá no hace falta @)…' : '@neuralos … (mencionalo para que responda)'} onSend={onSend} />
     </section>
   )
 }
@@ -390,12 +415,14 @@ function Rich({ text }: { text: string }) {
 
 const imgSrc = (b64: string) => `data:${b64.startsWith('PHN2') ? 'image/svg+xml' : 'image/jpeg'};base64,${b64}`
 
-function Message({ m, s, dispatch, onMember }: { m: ChatMessage; s: State; dispatch: Dispatch; onMember: (id: string) => void }) {
+function Message({ m, s, onMember }: { m: ChatMessage; s: State; onMember: (id: string) => void }) {
   const a = s.members[m.author_id]
   const reactions = s.reactions[m.message_id] ?? []
   const [picker, setPicker] = useState(false)
   const emojis = [...new Set(reactions.map((r) => r.emoji))]
-  const toggle = (emoji: string) => dispatch({ type: 'local.reaction.toggle', message_id: m.message_id, emoji, author_id: ME })
+  const toggle = (emoji: string) => {
+    source.react?.(m.message_id, emoji)
+  }
   return (
     <div className="msg">
       <button className="avatar-btn" onClick={() => onMember(m.author_id)} aria-label={`Ver ${a?.name ?? m.author_id}`}>
@@ -409,7 +436,7 @@ function Message({ m, s, dispatch, onMember }: { m: ChatMessage; s: State; dispa
           {a && a.kind !== 'human' && <span className="badge subtle">{a.kind === 'bot' ? 'bot' : 'nodo'}</span>}
           {m.meta.latency_ms != null && <span className="muted small mono">{m.meta.latency_ms} ms</span>}
         </div>
-        <div className="msg-text">
+        <div className={`msg-text ${m.meta.pending && m.text === 'pensando…' ? 'pending' : ''} ${m.meta.error ? 'error' : ''}`}>
           <Rich text={m.text} />
         </div>
         {m.attachments.map((at, i) => (
@@ -489,7 +516,7 @@ function MetricsStrip({ met }: { met: NonNullable<State['metrics'][string]> }) {
   )
 }
 
-function Composer({ placeholder, onSend }: { placeholder: string; onSend: (t: string) => void }) {
+function Composer({ placeholder, onSend, disabled }: { placeholder: string; onSend: (t: string) => void; disabled?: boolean }) {
   const [v, setV] = useState('')
   return (
     <form
@@ -498,14 +525,14 @@ function Composer({ placeholder, onSend }: { placeholder: string; onSend: (t: st
       onSubmit={(e) => {
         e.preventDefault()
         const t = v.trim()
-        if (!t) return
+        if (!t || disabled) return
         onSend(t)
         setV('')
       }}
     >
       <div className="col composer-inner">
-        <input value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} />
-        <button type="submit" className="btn" disabled={!v.trim()}>
+        <input value={v} onChange={(e) => setV(e.target.value)} disabled={disabled} placeholder={disabled ? 'coordinador desconectado · reintentando…' : placeholder} />
+        <button type="submit" className="btn" disabled={disabled || !v.trim()}>
           Enviar <kbd>↵</kbd>
         </button>
       </div>
