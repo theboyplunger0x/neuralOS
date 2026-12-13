@@ -5,6 +5,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
+import { openProfile } from './profile.mjs'
 import { openDb } from './db.mjs'
 import { openTaskBoard } from './board.mjs'
 import { buildHistory, coordinatorPrompt, stateSummary } from './context.mjs'
@@ -21,6 +22,20 @@ const NO_SIGNAL_MS = 10_000 // reportes ~1/s: 10 s sin reporte = sin señal
 const DATA = process.env.NEURAL_DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), 'data')
 const db = openDb(process.env.NEURALOS_DB || join(DATA, 'neuralos.db'))
 const taskBoard = openTaskBoard(process.env.NEURALOS_DB ? process.env.NEURALOS_DB + '.board' : join(DATA, 'board'))
+const profile = openProfile(process.env.NEURALOS_DB ? process.env.NEURALOS_DB+'.profile.json' : join(DATA,'profile.json'))
+const modelState = {reachable:false,loaded:false,checkedAt:0}
+async function checkModel() {
+  try {
+    const response=await fetch(`${OLLAMA_URL}/api/ps`,{signal:AbortSignal.timeout(3000)})
+    if(!response.ok) throw new Error('Ollama unavailable')
+    const data=await response.json()
+    modelState.reachable=true
+    modelState.loaded=(data.models??[]).some(m=>(m.name??m.model)===MODEL || (m.name??m.model)===MODEL+':latest')
+  } catch {modelState.reachable=false;modelState.loaded=false}
+  modelState.checkedAt=now()
+  broadcast(env('member.update',members().find(m=>m.id==='neuralos')))
+}
+
 
 const AVATARS = Array.from({ length: 8 }, (_, index) => `robot:${index}`)
 /** Calibración del lugar (§7). Al UI solo se manda lo de cámaras registradas: vacío hasta que se registre un celu. */
@@ -63,7 +78,9 @@ function nodeMember(n) {
 }
 
 function members() {
-  const out = []
+  const person=profile.get()
+  const out = person ? [{...person,last_seen:now()}] : []
+  out.push({id:'neuralos',name:'neural',avatar:'robot:coordinator',kind:'bot',status:modelState.loaded?'online':'offline',battery:null,last_seen:modelState.checkedAt,model:MODEL,detail:modelState.loaded?'Model loaded':modelState.reachable?'Model not loaded':modelState.checkedAt?'Model unavailable':'Checking model'})
   // Solo celus registrados (sin placeholders).
   for (const n of [...nodes.values()].sort((a, b) => a.slot - b.slot)) out.push(nodeMember(n))
   return out
@@ -135,7 +152,7 @@ function onUiMessage(raw) {
   if (!text) return
   const prev = typeof e.payload.thread_id === 'string' && db.hasThread(e.payload.thread_id) ? db.messages(e.payload.thread_id) : null
   const thread_id = prev ? e.payload.thread_id : uid('th')
-  const m = { message_id: uid('m'), thread_id, author_id: 'fior', text, mentions: mentions(text), attachments: [], meta: {} }
+  const m = { message_id: uid('m'), thread_id, author_id: 'local-user', text, mentions: mentions(text), attachments: [], meta: {} }
   const ev = env('chat.message', m, { from: 'ui', thread_id })
   persist(ev)
   broadcast(ev)
@@ -177,8 +194,8 @@ function renameThread(p) {
 /** ui → coord `chat.react` { message_id, emoji }: alterna la reacción de Fior y la persiste. */
 function onReact(p) {
   if (typeof p?.message_id !== 'string' || typeof p?.emoji !== 'string' || p.emoji.length > 16 || !db.messageExists(p.message_id)) return
-  const on = db.toggleReaction(p.message_id, p.emoji, 'fior', now())
-  const ev = env('chat.reaction', { message_id: p.message_id, emoji: p.emoji, author_id: 'fior', ...(on ? {} : { removed: true }) })
+  const on = db.toggleReaction(p.message_id, p.emoji, 'local-user', now())
+  const ev = env('chat.reaction', { message_id: p.message_id, emoji: p.emoji, author_id: 'local-user', ...(on ? {} : { removed: true }) })
   db.logEvent(ev)
   broadcast(ev)
 }
@@ -475,6 +492,11 @@ const server = createServer((req, res) => {
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Expected object')
+      if(path === '/v1/profile') {
+        const member=profile.save(body)
+        broadcast(snapshot())
+        return send(res,200,{member})
+      }
       const { node_id } = body
       if (typeof node_id !== 'string' || node_id.length < 1 || node_id.length > 128) throw new Error('Invalid node ID')
       if (path === '/v1/nodes/register') {
@@ -573,5 +595,7 @@ wssNode.on('connection', (ws) => {
 server.listen(PORT, HOST, () => {
   console.log(`neuralOS coord en http://${HOST}:${PORT} · ${db.threads().length} hilos · ${db.eventCount()} eventos · ${nodes.size} nodos · ${MODEL} @ ${OLLAMA_URL}`)
   console.log('Prototipo de red confiable: registro sin pairing, HTTP sin cifrar. No exponer a internet.')
-  void warmup()
+  void checkModel()
+  setInterval(()=>void checkModel(),15000).unref()
+  void warmup().finally(()=>checkModel())
 })

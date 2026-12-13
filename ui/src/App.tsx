@@ -5,13 +5,14 @@ import type { ChatMessage, Member, Thread, ThreadLabel, Watch } from './data/pro
 import { useCoord, type State } from './data/store'
 
 const source = new CoordSource()
-const ME = 'fior'
+const ME = 'local-user'
 const PICKER = REACTIONS
 
 type Sel = { kind: 'channel' } | { kind: 'thread'; id: string } | { kind: 'member'; id: string } | { kind: 'overview' } | { kind: 'new' }
-type IconName = 'sidebar' | 'plus' | 'chat' | 'network' | 'activity' | 'camera' | 'sun' | 'moon' | 'connect'
+type IconName = 'sidebar' | 'plus' | 'chat' | 'network' | 'activity' | 'camera' | 'sun' | 'moon' | 'connect' | 'profile'
 function Icon({name}: {name: IconName}) {
   const paths: Record<IconName, string> = {
+    profile:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2',
     sidebar:'M3 4h18v16H3z M9 4v16', plus:'M12 5v14 M5 12h14', chat:'M4 4h16v12H9l-5 4z',
     network:'M5 5l14 7-14 7 M5 5v14 M3 3h4v4H3z M17 10h4v4h-4z M3 17h4v4H3z',
     activity:'M3 12h4l3-7 4 14 3-7h4', camera:'M3 6h18v14H3z M8 6l2-3h4l2 3 M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
@@ -31,6 +32,12 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('neural.sidebar') === 'closed')
   const [theme, setTheme] = useState(() => localStorage.getItem('neural.theme') || 'dark')
   const [connecting, setConnecting] = useState(false)
+  const [editingProfile,setEditingProfile] = useState(false)
+  const person = Object.values(s.members).find(m=>m.id===ME)
+  const profilePrompted = useRef(false)
+  useEffect(()=>{
+    if(s.connected && !person && !profilePrompted.current) {profilePrompted.current=true;setEditingProfile(true)}
+  },[s.connected,person])
   const threads = useMemo(() => [...s.threads].reverse(), [s.threads])
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('neural.theme',theme) },[theme])
   useEffect(() => { localStorage.setItem('neural.sidebar',collapsed ? 'closed' : 'open') },[collapsed])
@@ -53,7 +60,7 @@ export default function App() {
   const thread = sel?.kind==='thread' ? threads.find(t=>t.thread_id===sel.id) : undefined
   const member = sel?.kind==='member' ? s.members[sel.id] : undefined
   return <div className={`app ${collapsed ? 'sidebar-collapsed' : ''}`}>
-    <Sidebar s={s} threads={threads} sel={sel} onSelect={setSel} collapsed={collapsed} onConnect={()=>setConnecting(true)} />
+    <Sidebar s={s} threads={threads} sel={sel} onSelect={setSel} collapsed={collapsed} onConnect={()=>setConnecting(true)} onProfile={()=>setEditingProfile(true)} />
     <main className="main">
       <header className="topbar">
         <div className="crumbs">
@@ -70,13 +77,42 @@ export default function App() {
       <ErrorBoundary key={sel?.kind + (thread?.thread_id ?? member?.id ?? '')}>
         {sel?.kind==='overview' ? <Overview s={s} onMember={id=>setSel({kind:'member',id})} onConnect={()=>setConnecting(true)}/> :
           thread ? <ThreadView t={thread} s={s} onSend={text=>post(text,thread.thread_id)} onMember={id=>setSel({kind:'member',id})}/> :
-          member ? <MemberView m={member} s={s} onThread={id=>setSel({kind:'thread',id})}/> :
+          member ? <MemberView m={member} s={s} onEditProfile={member.id===ME?()=>setEditingProfile(true):undefined} onThread={id=>setSel({kind:'thread',id})}/> :
           <ChannelView s={s} threads={threads} fresh={sel?.kind==='new'} onConnect={()=>setConnecting(true)} onThread={id=>setSel({kind:'thread',id})} onSend={text=>post(sel?.kind==='new' && !/@neural(?:os)?\b/i.test(text) ? '@neuralos '+text : text)}/>}
       </ErrorBoundary>
     </main>
+    {editingProfile && <ProfileDialog member={person} onClose={()=>setEditingProfile(false)}/>}
     {connecting && <ConnectionDialog onClose={()=>setConnecting(false)}/>}
     <Toasts s={s} onThread={id=>setSel({kind:'thread',id})}/>
   </div>
+}
+
+function ProfileDialog({member,onClose}: {member?:Member;onClose:()=>void}) {
+  const ref=useRef<HTMLDialogElement>(null)
+  const [name,setName]=useState(member?.name??'')
+  const [color,setColor]=useState(member?.color??0)
+  const [saving,setSaving]=useState(false)
+  const [error,setError]=useState('')
+  useEffect(()=>{ref.current?.showModal()},[])
+  return <dialog ref={ref} className="connect-dialog profile-dialog" onCancel={event=>{if(!member)event.preventDefault();else onClose()}}>
+    <form onSubmit={async event=>{
+      event.preventDefault();if(saving)return;setSaving(true);setError('')
+      try {
+        const response=await fetch('/v1/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,color})})
+        const data=await response.json()
+        if(!response.ok)throw new Error(data.error??'Could not save profile')
+        onClose()
+      } catch(error) {setError(error instanceof Error?error.message:'Could not save profile')} finally {setSaving(false)}
+    }}>
+      <div className="dialog-heading"><h2>{member?'Your profile':'Create your profile'}</h2>{member&&<button type="button" className="icon-button" aria-label="Close profile" onClick={onClose}>×</button>}</div>
+      <label className="profile-label" htmlFor="profile-name">Name</label>
+      <input id="profile-name" autoFocus required maxLength={60} value={name} placeholder="Your name" onChange={e=>setName(e.target.value)}/>
+      <span className="profile-label">Avatar</span>
+      <div className="profile-colors">{Array.from({length:8},(_,i)=><button key={i} type="button" aria-label={`Avatar color ${i+1}`} aria-pressed={color===i} onClick={()=>setColor(i)}><RobotAvatar seed={`profile:${i}`}/></button>)}</div>
+      {error&&<p role="alert">{error}</p>}
+      <button type="submit" className="btn" disabled={!name.trim()||saving}>{saving?'Saving…':member?'Save':'Continue'}</button>
+    </form>
+  </dialog>
 }
 
 function ConnectionDialog({onClose}: {onClose:()=>void}) {
@@ -123,7 +159,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
 
 /* ───────────── Sidebar ───────────── */
 
-function Sidebar({s,threads,sel,onSelect,collapsed,onConnect}: {s:State;threads:Thread[];sel:Sel|null;onSelect:(x:Sel)=>void;collapsed:boolean;onConnect:()=>void}) {
+function Sidebar({s,threads,sel,onSelect,collapsed,onConnect,onProfile}: {s:State;threads:Thread[];sel:Sel|null;onSelect:(x:Sel)=>void;collapsed:boolean;onConnect:()=>void;onProfile:()=>void}) {
   const members = Object.values(s.members)
   const active = (kind:Sel['kind'],id?:string)=>sel?.kind===kind && (!id || ('id' in sel && sel.id===id))
   return <aside className="sidebar" aria-label="Navigation">
@@ -142,12 +178,13 @@ function Sidebar({s,threads,sel,onSelect,collapsed,onConnect}: {s:State;threads:
         {!Object.keys(s.watches).length && <div className="nav-empty small">Try “avisame cuando veas una mochila”</div>}
       </nav>
       <nav className="nav" aria-label="Members" hidden={!members.length}><div className="nav-title">Members <span>{members.filter(m=>m.status!=='offline').length}/{members.length}</span></div>
-        {members.map(m=><button key={m.id} className={`member ${active('member',m.id)?'active':''}`} onClick={()=>onSelect({kind:'member',id:m.id})}><Avatar m={m}/><span className="member-main"><span className="member-name">{memberName(m)}</span><span className={`member-status ${m.status}`}>{m.kind==='bot'?'Coordinator':m.kind==='human'?'Person':statusText(m)}{m.kind==='node' && s.reports[m.id] && (m.status==='online'||m.status==='looking') && <span className="dets"> · {labelsOf(s.reports[m.id])||'nothing'}</span>}</span></span>{m.battery!=null && <Battery v={m.battery}/>}</button>)}
+        {members.map(m=><button key={m.id} className={`member ${active('member',m.id)?'active':''}`} onClick={()=>onSelect({kind:'member',id:m.id})}><Avatar m={m}/><span className="member-main"><span className="member-name">{memberName(m)}</span><span className={`member-status ${m.status}`}>{m.kind==='bot'?`Coordinator · ${m.detail??statusText(m)}`:m.kind==='human'?'Person':statusText(m)}{m.kind==='node' && s.reports[m.id] && (m.status==='online'||m.status==='looking') && <span className="dets"> · {labelsOf(s.reports[m.id])||'nothing'}</span>}</span></span>{m.battery!=null && <Battery v={m.battery}/>}</button>)}
       </nav>
       <nav className="nav" aria-label="Map" hidden={!Object.keys(s.map?.zones??{}).length}><div className="nav-title">Map</div>
         {Object.entries(s.map?.zones??{}).map(([zone,name])=><div className="zone" key={zone}><span className="zone-name">{name}</span><span className="zone-cams">{camsForZone(s,zone).map(id=><button key={id} className="cam-chip" onClick={()=>onSelect({kind:'member',id})}>{s.members[id]?.name??id}</button>)}</span></div>)}
       </nav>
     </>}
+    <button className="profile-shortcut" title="Your profile" onClick={onProfile}><Icon name="profile"/>{!collapsed&&<span>Your profile</span>}</button>
     <button className="sidebar-foot" title="Connect devices" onClick={onConnect}><Icon name="connect"/>{!collapsed && <span>Connect devices</span>}</button>
   </aside>
 }
@@ -216,7 +253,7 @@ function ChannelView({ s, threads, onThread, onSend, fresh = false, onConnect }:
   )
 }
 
-function MemberView({ m, s, onThread }: { m: Member; s: State; onThread: (id: string) => void }) {
+function MemberView({ m, s, onThread, onEditProfile }: { m: Member; s: State; onThread: (id: string) => void; onEditProfile?:()=>void }) {
   const zones = (s.map?.cameras[m.id]?.sees ?? []).map((x) => `${x.zone} · ${s.map?.zones[x.zone] ?? '?'} (x ${x.x[0]}–${x.x[1]})`)
   const msgs = s.threads.flatMap((t) => t.messages.filter((x) => x.author_id === m.id).map((x) => ({ t, x }))).reverse()
   return (
@@ -228,9 +265,10 @@ function MemberView({ m, s, onThread }: { m: Member; s: State; onThread: (id: st
             <div>
               <h1>{memberName(m)}</h1>
               <p className="muted">
-                {m.kind === 'node' ? 'Camera node' : m.kind === 'bot' ? 'Coordinator' : 'Person'} · {m.status} · Last seen {time(m.last_seen)}
+                {m.kind === 'node' ? 'Device' : m.kind === 'bot' ? 'Coordinator' : 'Person'} · {m.detail??statusText(m)}{m.model&&<> · {m.model}</>}
               </p>
             </div>
+            {onEditProfile&&<button className="outline-button" onClick={onEditProfile}>Edit profile</button>}
             {m.battery != null && <Battery v={m.battery} />}
           </div>
           {zones.length > 0 && (
@@ -364,7 +402,7 @@ function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (
 function Avatar({ m, size = 28 }: { m?: Member; size?: number }) {
   return (
     <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.5 }}>
-      <RobotAvatar seed={m?.id ?? 'unknown'} robot={m?.kind === 'bot' || m?.kind === 'node'}/>
+      <RobotAvatar seed={m?.kind==='human'?m.avatar:m?.id??'unknown'} robot={m?.kind === 'bot' || m?.kind === 'node'}/>
       {m && <span className={`dot ${m.status}`} />}
     </span>
   )

@@ -23,6 +23,9 @@ export type Member = {
   kind: MemberKind
   status: MemberStatus
   battery: number | null // 0..1
+  model?: string
+  detail?: string
+  color?: number
   last_seen: number
   last_report?: number | null
 }

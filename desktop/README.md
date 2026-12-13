@@ -79,3 +79,17 @@ Typography: body 15px, message text 16px, larger navigation targets, a wider
 sidebar/content column and stronger contrast for secondary labels.
 
 Board is Apache-2.0 licensed: https://github.com/vercel/board
+
+## Local member profiles
+
+The desktop asks for the local operator's name and avatar color on first use.
+The profile is stored beside the coordinator database in `profile.json`, and can
+be changed through **Your profile** or **Edit profile**. New messages and reactions
+use `local-user` rather than a sample person's identity. This is one local operator
+profile per coordinator, not multi-user accounts or authentication.
+
+Members includes the configured person, the running coordinator, and registered
+devices. The coordinator queries Ollama `/api/ps` at startup, after warm-up, and
+every 15 seconds. Its profile shows the configured model and whether it is loaded,
+not loaded, or unavailable. An available coordinator process does not imply that
+its model is loaded. No sample human or greeting thread is seeded.
