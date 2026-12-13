@@ -134,6 +134,41 @@ Mapa simple de zonas con nombre; cada cámara declara qué parte de su imagen ve
 4. **Decisión**:
    - Claim verificado con bbox **sin** `edge` → encontrado. Zona = la del mapa que contiene el centro x del bbox.
    - Claim verificado **con** `edge` o score < 0.5 → zona probable = zona del mapa en ese borde. Buscar otra cámara que vea esa zona → `node.look` con la `region` correspondiente en **su** imagen + mensaje en el chat `@cam1 mirá a tu izquierda (zona B)`.
-   - Todos declinan → `node.look` al nodo con
+   - Todos declinan → `node.look` al nodo con mejor cobertura de zonas no vistas, o respuesta honesta "no lo veo en ninguna cámara".
+5. **Cierre**: claim confirmado → mensaje final con el recorte, zona en lenguaje natural ("en la mesa izquierda, zona B"), reacción ✅ y label `encontrado`. `task.cancel` al resto.
+6. Máximo 3 `attempt` por tarea. Timeout total 20 s.
 
-<!-- TODO: el texto llegó cortado acá; falta el resto de la sección 8 y lo que sigue. -->
+## 9. Mensajes coord ⇄ UI (`/ui`)
+
+La UI es un cliente tonto: renderiza lo que manda el coord.
+
+| type | dirección | payload |
+|---|---|---|
+| `ui.snapshot` | coord → ui (al conectar) | `{ members[], threads[], map }` |
+| `member.update` | coord → ui | `{ id, name, avatar, kind: "human"/"bot"/"node", status: "online"/"looking"/"offline", battery, last_seen }` |
+| `chat.post` | ui → coord | `{ thread_id?: string, text }` (sin thread_id = mensaje nuevo en el canal) |
+| `chat.message` | coord → ui | `{ message_id, thread_id, author_id, text, mentions: ["cam1"], attachments: [{ kind: "image", b64, caption }], meta: { latency_ms, node_task } }` |
+| `chat.typing` | coord → ui | `{ thread_id, author_id, on: bool }` ("cam2 está mirando…") |
+| `chat.reaction` | coord → ui | `{ message_id, emoji, author_id }` |
+| `thread.label` | coord → ui | `{ thread_id, label: "encontrado" / "buscando" / "no encontrado" }` |
+| `metrics` | coord → ui | `{ task_id, total_ms, per_node: { cam1: 310 }, bytes_out_internet: 0 }` |
+
+Cómo se ve en el chat (ejemplo real del flujo, generado por el coord):
+
+```
+👤 Fior:     @neuralos ¿dónde está la mochila verde?
+🧠 neuralos: Buscando "mochila verde" en 3 cámaras…        [label: buscando]
+🔵 cam1:     No veo ninguna mochila. Veo: persona, silla.
+🟣 cam2:     Veo algo verde con forma de mochila, cortado en mi borde derecho. [recorte]
+🧠 neuralos: @cam3 mirá a tu izquierda, zona C (escenario).
+🟢 cam3:     Confirmado. [recorte nítido]
+🧠 neuralos: Está en el escenario, del lado izquierdo de cam3. 2,8 s, 0 bytes a internet. ✅ [label: encontrado]
+```
+
+Los textos de los nodos los arma el coordinador con plantillas a partir de los datos (no los inventa un LLM). Así no hay alucinaciones en vivo.
+
+## 10. Prueba mínima de aceptación (checkpoint 13:30)
+
+- 1 celular real aparece como miembro `cam1`, con avatar y batería.
+- Matar la app y reabrirla → sigue siendo `cam1`, sin miembro duplicado.
+- `task.offer` de prueba → el nodo responde `decline` con `seen` y `latency_ms`.

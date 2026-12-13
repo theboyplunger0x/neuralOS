@@ -1,6 +1,6 @@
 # neuralOS · roadmap post-hackathon
 
-> Alineado a la secuencia que veníamos planteando para el README (primero nodos y coordinador en LAN, después demos de observación y de código, el OS propio como línea aparte). **No pude leer el README del repo (privado)**: ajustar los nombres de las fases si difieren.
+> Alineado a la secuencia que veníamos planteando para el README (primero nodos y coordinador en LAN, después demos de observación y de código, el OS propio como línea aparte).
 
 ## Fase 0 · Lo que queda de hoy (SHIP BA)
 - Contrato v1 nodo ⇄ coordinador (WS + JSON), IDs estables, reconexión sin duplicados.
