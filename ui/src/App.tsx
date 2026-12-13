@@ -8,7 +8,7 @@ const source = new CoordSource()
 const ME = 'fior'
 const PICKER = REACTIONS
 
-type Sel = { kind: 'channel' } | { kind: 'thread'; id: string } | { kind: 'member'; id: string } | { kind: 'overview' } | { kind: 'activity' } | { kind: 'new' }
+type Sel = { kind: 'channel' } | { kind: 'thread'; id: string } | { kind: 'member'; id: string } | { kind: 'overview' } | { kind: 'new' }
 type IconName = 'sidebar' | 'plus' | 'chat' | 'network' | 'activity' | 'camera' | 'sun' | 'moon' | 'connect'
 function Icon({name}: {name: IconName}) {
   const paths: Record<IconName, string> = {
@@ -27,7 +27,7 @@ const memberName = (member?: Member) => member?.kind === 'bot' ? 'Neural' : memb
 
 export default function App() {
   const s = useCoord(source)
-  const [sel, setSel] = useState<Sel | null>({kind:'new'})
+  const [sel, setSel] = useState<Sel | null>(() => { try { return JSON.parse(localStorage.getItem('neural.selection') || 'null') } catch { return null } })
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('neural.sidebar') === 'closed')
   const [theme, setTheme] = useState(() => localStorage.getItem('neural.theme') || 'dark')
   const [connecting, setConnecting] = useState(false)
@@ -35,8 +35,9 @@ export default function App() {
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('neural.theme',theme) },[theme])
   useEffect(() => { localStorage.setItem('neural.sidebar',collapsed ? 'closed' : 'open') },[collapsed])
   useEffect(() => {
-    if (!sel && threads.length) setSel({kind:'thread',id:threads.find(t=>t.thread_id==='th_general')?.thread_id ?? threads[0].thread_id})
+    if (!sel && threads.length) setSel({kind:'thread',id:threads[0].thread_id})
   },[sel,threads])
+  useEffect(() => { if(sel) localStorage.setItem('neural.selection', JSON.stringify(sel)) }, [sel])
   const pendingOpen = useRef<Set<string> | null>(null)
   useEffect(() => {
     const before = pendingOpen.current
@@ -46,11 +47,12 @@ export default function App() {
   },[s.threads])
   const post = (text: string, thread_id?: string) => {
     if(!thread_id) pendingOpen.current = new Set(s.threads.map(t=>t.thread_id))
-    source.post({thread_id,text:text.replace(/@neural\b/ig,'@neuralos')})
+    const normalized = text.replace(/@neural\b/ig,'@neuralos')
+    source.post({thread_id,text:!thread_id && !/@neuralos\b/i.test(normalized) ? '@neuralos '+normalized : normalized})
   }
   const thread = sel?.kind==='thread' ? threads.find(t=>t.thread_id===sel.id) : undefined
   const member = sel?.kind==='member' ? s.members[sel.id] : undefined
-  const title = thread?.title ?? (member ? memberName(member) : sel?.kind==='overview' ? 'Overview' : sel?.kind==='activity' ? 'Activity' : sel?.kind==='new' ? 'New conversation' : 'Workspace')
+  const title = thread?.title ?? (member ? memberName(member) : sel?.kind==='overview' ? 'Overview' : sel?.kind==='new' ? 'New conversation' : 'Workspace')
   return <div className={`app ${collapsed ? 'sidebar-collapsed' : ''}`}>
     <Sidebar s={s} threads={threads} sel={sel} onSelect={setSel} collapsed={collapsed} onConnect={()=>setConnecting(true)} />
     <main className="main">
@@ -60,6 +62,7 @@ export default function App() {
           <Mark/><span className="header-name">Neural</span><span className="header-separator"/><span className="crumb-title">{title.replace(/@neuralos\s*/ig,'@Neural ')}</span>
         </div>
         <div className="topbar-right">
+          <button className="icon-button" aria-label="Network overview" title="Network overview" onClick={()=>setSel({kind:'overview'})}><Icon name="network"/></button>
           <button className="connection-button" title="Connect devices" onClick={()=>setConnecting(true)}><span className={`dot ${s.connected ? 'online' : 'offline'}`}/><span>{s.connected ? 'Connected' : 'Reconnecting'}</span></button>
           <button className="icon-button" aria-label={theme==='dark' ? 'Use light theme' : 'Use dark theme'} onClick={()=>setTheme(theme==='dark' ? 'light' : 'dark')}><Icon name={theme==='dark' ? 'sun' : 'moon'}/></button>
         </div>
@@ -67,7 +70,6 @@ export default function App() {
       {s.notices['*'] && <div className="connection-notice" role="status">{s.notices['*']}</div>}
       <ErrorBoundary key={sel?.kind + (thread?.thread_id ?? member?.id ?? '')}>
         {sel?.kind==='overview' ? <Overview s={s} onMember={id=>setSel({kind:'member',id})} onConnect={()=>setConnecting(true)}/> :
-          sel?.kind==='activity' ? <Activity s={s} onMember={id=>setSel({kind:'member',id})}/> :
           thread ? <ThreadView t={thread} s={s} onSend={text=>post(text,thread.thread_id)} onMember={id=>setSel({kind:'member',id})}/> :
           member ? <MemberView m={member} s={s} onThread={id=>setSel({kind:'thread',id})}/> :
           <ChannelView s={s} threads={threads} fresh={sel?.kind==='new'} onConnect={()=>setConnecting(true)} onThread={id=>setSel({kind:'thread',id})} onSend={text=>post(sel?.kind==='new' && !/@neural(?:os)?\b/i.test(text) ? '@neuralos '+text : text)}/>}
@@ -124,28 +126,25 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
 function Sidebar({s,threads,sel,onSelect,collapsed,onConnect}: {s:State;threads:Thread[];sel:Sel|null;onSelect:(x:Sel)=>void;collapsed:boolean;onConnect:()=>void}) {
   const members = Object.values(s.members)
   const nodes = members.filter(m=>m.kind==='node')
-  const general = threads.find(t=>t.thread_id==='th_general')
   const active = (kind:Sel['kind'],id?:string)=>sel?.kind===kind && (!id || ('id' in sel && sel.id===id))
-  const chooseAssistant = ()=>onSelect(general ? {kind:'thread',id:general.thread_id} : {kind:'channel'})
   return <aside className="sidebar" aria-label="Navigation">
     <div className="sidebar-top"><span className="traffic-space"/></div>
     <button className="new-chat" title="New conversation" onClick={()=>onSelect({kind:'new'})}><Icon name="plus"/><span>New conversation</span></button>
     <nav className="nav primary-nav" aria-label="Views">
-      <button className={`nav-item ${general && active('thread',general.thread_id) ? 'active' : ''}`} title="Assistant" onClick={chooseAssistant}><Icon name="chat"/><span>Assistant</span></button>
-      <button className={`nav-item ${active('channel') ? 'active' : ''}`} title="Workspace" onClick={()=>onSelect({kind:'channel'})}><Icon name="network"/><span>Workspace</span></button>
-      <button className={`nav-item ${active('overview') ? 'active' : ''}`} title="Overview" onClick={()=>onSelect({kind:'overview'})}><Icon name="network"/><span>Overview</span></button>
-      <button className={`nav-item ${active('activity') ? 'active' : ''}`} title="Activity" onClick={()=>onSelect({kind:'activity'})}><Icon name="activity"/><span>Activity</span></button>
+      <button className={`nav-item ${active('channel') ? 'active' : ''}`} title="Workspace" onClick={()=>onSelect({kind:'channel'})}><Icon name="chat"/><span>Workspace</span></button>
     </nav>
     {!collapsed && <>
       <nav className="nav" aria-label="Conversations"><div className="nav-title">Conversations</div>
-        {threads.filter(t=>t.thread_id!==general?.thread_id).map(t=><button key={t.thread_id} className={`nav-item chat ${active('thread',t.thread_id)?'active':''}`} onClick={()=>onSelect({kind:'thread',id:t.thread_id})}><span className={`label-dot ${labelClass(t.label)}`}/><span className="chat-title">{t.title.replace(/@neuralos\s*/ig,'')}</span></button>)}
+        {threads.map(t=><button key={t.thread_id} className={`nav-item chat ${active('thread',t.thread_id)?'active':''}`} onClick={()=>onSelect({kind:'thread',id:t.thread_id})}><span className={`label-dot ${labelClass(t.label)}`}/><span className="chat-title">{t.title.replace(/@neuralos\s*/ig,'')}</span></button>)}
 
       </nav>
-      <nav className="nav" aria-label="Devices"><div className="nav-title">Devices <span>{nodes.length}</span></div>
-        {nodes.map(m=><button key={m.id} className={`member ${active('member',m.id)?'active':''}`} onClick={()=>onSelect({kind:'member',id:m.id})}><Avatar m={m}/><span className="member-main"><span className="member-name">{memberName(m)}</span><span className={`member-status ${m.status}`}>{m.status==='looking'?'Active':m.status==='online'?'Available':'Offline'}</span></span>{m.battery!=null && <Battery v={m.battery}/>}</button>)}
+      <nav className="nav" aria-label="Members"><div className="nav-title">Members <span>{members.filter(m=>m.status!=='offline').length}/{members.length}</span></div>
+        {members.map(m=><button key={m.id} className={`member ${active('member',m.id)?'active':''}`} onClick={()=>onSelect({kind:'member',id:m.id})}><Avatar m={m}/><span className="member-main"><span className="member-name">{memberName(m)}</span><span className={`member-status ${m.status}`}>{m.kind==='bot'?'Coordinator':m.kind==='human'?'Person':m.status==='looking'?'Observing':m.status==='online'?'Available':'Offline'}</span></span>{m.battery!=null && <Battery v={m.battery}/>}</button>)}
+      </nav>
+      <nav className="nav" aria-label="Map"><div className="nav-title">Map</div>
+        {Object.entries(s.map?.zones??{}).map(([zone,name])=><div className="zone" key={zone}><span className="zone-name">{name}</span><span className="zone-cams">{camsForZone(s,zone).map(id=><button key={id} className="cam-chip" onClick={()=>onSelect({kind:'member',id})}>{s.members[id]?.name??id}</button>)}</span></div>)}
         {!nodes.length && <button className="nav-item muted" onClick={onConnect}><Icon name="plus"/><span>Connect a device</span></button>}
       </nav>
-      <nav className="nav participants" aria-label="People"><div className="nav-title">People</div>{members.filter(m=>m.kind!=='node').map(m=><button key={m.id} className={`member ${active('member',m.id)?'active':''}`} onClick={()=>onSelect({kind:'member',id:m.id})}><Avatar m={m}/><span>{memberName(m)}</span></button>)}</nav>
     </>}
     <button className="sidebar-foot" title="Connect devices" onClick={onConnect}><Icon name="connect"/>{!collapsed && <span>Connect devices</span>}</button>
   </aside>
@@ -166,14 +165,6 @@ function Overview({s,onMember,onConnect}: {s:State;onMember:(id:string)=>void;on
     {Object.entries(s.map?.zones??{}).map(([zone,name])=><div className="zone" key={zone}><span className="zone-key">{zone}</span><span className="zone-name">{name}</span><span className="zone-cams">{camsForZone(s,zone).map(id=><button key={id} className="cam-chip" onClick={()=>onMember(id)}>{s.members[id]?.name??id}</button>)}</span></div>)}
   </div></div></section>
 }
-function Activity({s,onMember}: {s:State;onMember:(id:string)=>void}) {
-  const reports=Object.values(s.reports).sort((a,b)=>(b.received_ms ?? b.timestamp_ms)-(a.received_ms ?? a.timestamp_ms))
-  return <section className="view"><div className="scroll"><div className="col utility-view"><h1>Activity</h1><p className="muted small">Latest report from each device.</p>
-    {!reports.length && <div className="empty-state"><Icon name="activity"/><h2>Nothing to report yet</h2><p>Enable a camera to see its detections here.</p></div>}
-    {reports.map(report=><button key={report.member_id} className="activity-row" onClick={()=>onMember(report.member_id)}><span className="activity-device">{report.member_id}<small>{report.device}</small></span><span className="activity-result">{report.objects.length?report.objects.map(o=>`${o.label} ${Math.round(o.confidence*100)}%`).join(', '):'No objects detected'}</span><time>{time(report.timestamp_ms)}</time></button>)}
-  </div></div></section>
-}
-
 const camsForZone = (s: State, z: string) =>
   Object.entries(s.map?.cameras ?? {})
     .filter(([, c]) => c.sees.some((x) => x.zone === z))
@@ -188,7 +179,7 @@ function ChannelView({ s, threads, onThread, onSend, fresh = false, onConnect }:
         <div className="col">
           {fresh ? <div className="welcome"><Mark/><h1>What should we do here?</h1><button className="outline-button" onClick={onConnect}>Connect a device</button></div> : <><div className="view-head">
             <h1>Workspace</h1>
-            <p className="muted">Start a conversation with your connected devices.</p>
+            <p className="muted"></p>
           </div>
           {threads.map((t) => {
             const root = t.messages[0]
@@ -211,7 +202,7 @@ function ChannelView({ s, threads, onThread, onSend, fresh = false, onConnect }:
           })}</>}
         </div>
       </div>
-      <Composer disabled={!s.connected} placeholder={fresh ? "Message Neural…" : "Ask @Neural and your devices…"} onSend={onSend} />
+      <Composer disabled={!s.connected} placeholder={fresh ? "Message Neural…" : "Message Neural…"} onSend={onSend} />
     </section>
   )
 }
