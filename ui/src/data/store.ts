@@ -1,0 +1,64 @@
+import { useEffect, useReducer } from 'react'
+import type { ChatReaction, CoordEvent, DataSource, Member, Metrics, PlaceMap, Thread } from './protocol'
+
+export type State = {
+  members: Record<string, Member>
+  threads: Thread[]
+  map: PlaceMap | null
+  reactions: Record<string, ChatReaction[]> // por message_id
+  typing: Record<string, string[]> // thread_id → author_ids
+  metrics: Record<string, Metrics> // thread_id → última métrica
+  seen: string[] // dedupe de envelope.id (§5)
+}
+
+const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [] }
+
+function reduce(s: State, e: CoordEvent): State {
+  if (s.seen.includes(e.id)) return s
+  s = { ...s, seen: [...s.seen.slice(-499), e.id] }
+  switch (e.type) {
+    case 'ui.snapshot':
+      return {
+        ...s,
+        members: Object.fromEntries(e.payload.members.map((m) => [m.id, m])),
+        threads: e.payload.threads,
+        map: e.payload.map,
+      }
+    case 'member.update':
+      return { ...s, members: { ...s.members, [e.payload.id]: e.payload } }
+    case 'chat.message': {
+      const m = e.payload
+      const t = s.threads.find((x) => x.thread_id === m.thread_id)
+      if (!t) {
+        const nt: Thread = { thread_id: m.thread_id, title: m.text, created_ts: e.ts, messages: [m] }
+        return { ...s, threads: [...s.threads, nt] }
+      }
+      if (t.messages.some((x) => x.message_id === m.message_id)) return s
+      return { ...s, threads: s.threads.map((x) => (x === t ? { ...x, messages: [...x.messages, m] } : x)) }
+    }
+    case 'chat.typing': {
+      const { thread_id, author_id, on } = e.payload
+      const cur = (s.typing[thread_id] ?? []).filter((a) => a !== author_id)
+      return { ...s, typing: { ...s.typing, [thread_id]: on ? [...cur, author_id] : cur } }
+    }
+    case 'chat.reaction': {
+      const r = e.payload
+      const cur = s.reactions[r.message_id] ?? []
+      if (cur.some((x) => x.emoji === r.emoji && x.author_id === r.author_id)) return s
+      return { ...s, reactions: { ...s.reactions, [r.message_id]: [...cur, r] } }
+    }
+    case 'thread.label':
+      return {
+        ...s,
+        threads: s.threads.map((x) => (x.thread_id === e.payload.thread_id ? { ...x, label: e.payload.label } : x)),
+      }
+    case 'metrics':
+      return e.thread_id ? { ...s, metrics: { ...s.metrics, [e.thread_id]: e.payload } } : s
+  }
+}
+
+export function useCoord(src: DataSource) {
+  const [state, dispatch] = useReducer(reduce, initial)
+  useEffect(() => src.connect(dispatch), [src])
+  return state
+}
