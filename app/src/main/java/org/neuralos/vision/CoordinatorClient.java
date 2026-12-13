@@ -13,6 +13,8 @@ import java.nio.charset.StandardCharsets;
 final class CoordinatorClient {
     private final String base;
     private String token;
+    private String updateChannel;
+    String updateChannel() { return updateChannel; }
     CoordinatorClient(String address) throws Exception {
         URI uri = new URI(address.trim());
         String scheme = uri.getScheme();
@@ -33,6 +35,11 @@ final class CoordinatorClient {
         if (!nodeId.equals(response.getString("node_id"))) throw new IllegalStateException("Unexpected node response");
         token = response.getString("session_token");
         if (token.isEmpty()) throw new IllegalStateException("Missing session token");
+        URI channel = new URI(base + "/").resolve(response.optString("update_channel", "/v1/updates/channel.json"));
+        URI origin = new URI(base);
+        if (!origin.getScheme().equals(channel.getScheme()) || !origin.getHost().equals(channel.getHost()) || origin.getPort()!=channel.getPort())
+            throw new IllegalStateException("Update channel must use the coordinator origin");
+        updateChannel = channel.toString();
         return response.getString("orchestrator");
     }
     void heartbeat(String nodeId, boolean observing) throws Exception {

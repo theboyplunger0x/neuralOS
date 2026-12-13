@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { openModelSettings } from './models.mjs'
+import { openReleases } from './releases.mjs'
 import { openCaptures } from './captures.mjs'
 import { openProfile } from './profile.mjs'
 import { openDb } from './db.mjs'
@@ -42,6 +43,7 @@ async function checkModel() {
 }
 
 
+const releases=openReleases(join(DATA,'releases'))
 const captures=openCaptures()
 const AVATARS = Array.from({ length: 8 }, (_, index) => `robot:${index}`)
 /** Calibración del lugar (§7). Al UI solo se manda lo de cámaras registradas: vacío hasta que se registre un celu. */
@@ -489,6 +491,15 @@ const tokenOk = (n, header) => {
 
 const server = createServer((req, res) => {
   const path = (req.url || '').split('?')[0]
+  if(req.method==='GET' && ['/v1/updates/channel.json','/v1/updates/neural.apk'].includes(path)) {
+    const token=new URL(req.url,'http://localhost').searchParams.get('token')
+    if(!token||![...nodes.values()].some(n=>n.token && tokenOk(n,'Bearer '+token)))return send(res,403,{error:'Reconnect to refresh the update source'})
+    try {
+      const release=releases.current()
+      if(path.endsWith('channel.json'))return send(res,200,{version_code:release.version_code,version_name:release.version_name,size:release.size,sha256:release.sha256,url:'/v1/updates/neural.apk?token='+encodeURIComponent(token)})
+      return releases.stream(release,res)
+    } catch {return send(res,404,{error:'No update published'})}
+  }
   if(req.method==='GET' && /^\/v1\/captures\/[a-f0-9-]{36}$/.test(path)) {
     const data=captures.get(path.split('/').at(-1))
     if(!data)return send(res,410,{error:'Capture expired'})
@@ -535,7 +546,7 @@ const server = createServer((req, res) => {
         if (JSON.stringify(body.capabilities) !== '["object_detection"]') throw new Error('Unsupported capabilities')
         const n = registerNode(node_id, body.name)
         if (!n) return send(res, 503, { error: 'Node limit reached' })
-        return send(res, 200, { node_id, session_token: n.token, orchestrator: 'Neural' })
+        return send(res, 200, { node_id, session_token: n.token, orchestrator: 'Neural', update_channel:'/v1/updates/channel.json?token='+encodeURIComponent(n.token) })
       }
       const n = nodes.get(node_id)
       if (!tokenOk(n, req.headers.authorization)) return send(res, 401, { error: 'Register first' })

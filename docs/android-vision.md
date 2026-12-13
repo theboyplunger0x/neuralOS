@@ -115,3 +115,21 @@ HTTP/WebSocket flow from authenticated report to a question's camera response an
 an alert attachment; freshness/expiry/malformed input tests; UI build and APK lint.
 The small server JPEG test fixture is derived from the existing Google dogs.jpg
 fixture cited above. Physical-phone report delivery remains to be tested.
+
+## A02 CPU compatibility candidate (0.5.5 / code 10)
+
+The A02 report confirmed Android 11, a 32-bit process, and native signal 11 during
+Task Vision initialization. It did not establish that the hardware cannot run the
+model. On 32-bit processes this candidate bypasses Task Vision JNI initialization
+and uses the LiteRT 1.4.2 Interpreter directly, with one CPU thread and XNNPACK,
+NNAPI and GPU delegates disabled. The pinned EfficientDet Lite0 UINT8 input,
+output order and bundled COCO label map are preserved. The label list is derived
+from that model's associated labelmap.txt, not an independently trained detector.
+64-bit devices retain their existing Task Vision detector path.
+
+The legacy tensorflow-lite-api artifact is excluded because LiteRT supplies the
+same org.tensorflow.lite Java API. Both Task and direct CPU paths were checked
+with the real model and dog fixture on the ARM64 Android emulator, including
+three consecutive CPU inferences. This does not validate physical ARMv7 execution;
+the A02 must still be tested. The diagnostic report now names the chosen runtime.
+Captures and automatic update-source discovery are retained in this candidate.

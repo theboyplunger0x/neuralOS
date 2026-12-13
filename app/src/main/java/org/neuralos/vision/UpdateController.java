@@ -32,6 +32,9 @@ final class UpdateController {
     private boolean busy, waitingForPermission;
 
     UpdateController(Activity activity) { this.activity = activity; store = new UpdateStore(activity); }
+    void setChannel(String channel) {
+        if (channel != null && !channel.isEmpty()) activity.getSharedPreferences("updates", 0).edit().putString("channel", channel).apply();
+    }
     void show() {
         if (dialog != null && dialog.isShowing()) return;
         LinearLayout layout = new LinearLayout(activity);
@@ -48,6 +51,11 @@ final class UpdateController {
         source.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         String initial = android.os.Build.HARDWARE.contains("ranchu") || android.os.Build.HARDWARE.contains("goldfish") ? "http://10.0.2.2:8788/channel.json" : "";
         source.setText(activity.getSharedPreferences("updates", 0).getString("channel", initial));
+        source.setVisibility(View.GONE);
+        android.widget.Button change = new android.widget.Button(activity);
+        change.setText("Change source"); change.setAllCaps(false);
+        change.setOnClickListener(v -> source.setVisibility(source.getVisibility()==View.VISIBLE ? View.GONE : View.VISIBLE));
+        layout.addView(change);
         layout.addView(source, new LinearLayout.LayoutParams(-1, dp(56)));
         progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100); progress.setVisibility(View.GONE);
@@ -67,7 +75,7 @@ final class UpdateController {
         if (downloaded != null) { verifyAndInstall(); return; }
         if (release != null) { download(); return; }
         String channel = source.getText().toString().trim();
-        if (channel.isEmpty()) { status.setText("Enter an update channel"); return; }
+        if (channel.isEmpty()) { status.setText("Connect once to discover updates"); return; }
         setBusy(true, "Checking…");
         worker.execute(() -> {
             try {

@@ -31,10 +31,7 @@ import androidx.core.content.ContextCompat;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.tensorflow.lite.support.image.TensorImage;
-import org.tensorflow.lite.task.core.BaseOptions;
 import org.tensorflow.lite.task.vision.detector.Detection;
-import org.tensorflow.lite.task.vision.detector.ObjectDetector;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.UUID;
@@ -60,7 +57,7 @@ public final class MainActivity extends ComponentActivity {
     private ProgressBar progress;
     private VisionView vision;
     private Glyph shutter;
-    private ObjectDetector detector;
+    private LocalDetector detector;
     private ProcessCameraProvider camera;
     private ImageAnalysis analysis;
     private CoordinatorClient coordinator;
@@ -284,7 +281,7 @@ public final class MainActivity extends ComponentActivity {
                         getPreferences(MODE_PRIVATE).edit().putString("device_name", value).apply();
                         if (coordinator != null) network.execute(() -> {
                             int current = operation;
-                            try { coordinator.connect(nodeId, deviceName); connectionState(current, true); }
+                            try { coordinator.connect(nodeId, deviceName); updates.setChannel(coordinator.updateChannel()); connectionState(current, true); }
                             catch (Exception error) { connectionState(current, false); }
                         });
                         showHome(false);
@@ -308,7 +305,7 @@ public final class MainActivity extends ComponentActivity {
             try {
                 CoordinatorClient client = new CoordinatorClient(endpoint);
                 coordinator = client;
-                client.connect(nodeId, deviceName);
+                client.connect(nodeId, deviceName); updates.setChannel(client.updateChannel());
                 connectionState(current, true);
             } catch (Exception error) { connectionState(current, false); }
             main.execute(() -> { if (!destroyed && current == operation) startHeartbeat(current); });
@@ -351,7 +348,7 @@ public final class MainActivity extends ComponentActivity {
         network.execute(() -> {
             try {
                 CoordinatorClient candidate = new CoordinatorClient(endpoint);
-                candidate.connect(nodeId, deviceName);
+                candidate.connect(nodeId, deviceName); updates.setChannel(candidate.updateChannel());
                 boolean installed = models.installed();
                 main.execute(() -> {
                     if (destroyed || current != operation) return;
@@ -425,10 +422,8 @@ public final class MainActivity extends ComponentActivity {
     private void prepareModelOnWorker(int current) throws Exception {
         if (destroyed || current != operation) return;
         if (detector == null) {
-            ObjectDetector.ObjectDetectorOptions options = ObjectDetector.ObjectDetectorOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setNumThreads(2).build()).setScoreThreshold(.45f).setMaxResults(6).build();
-            diagnostics.opening();
-            detector = ObjectDetector.createFromFileAndOptions(models.file(), options);
+            diagnostics.opening(LocalDetector.runtime());
+            detector = LocalDetector.open(models.file());
             diagnostics.opened();
         }
         main.execute(() -> {
@@ -491,7 +486,7 @@ public final class MainActivity extends ComponentActivity {
                 connectionState(current, true);
             } catch (Exception error) {
                 connectionState(current, false);
-                try { client.connect(nodeId, deviceName); connectionState(current, true); } catch (Exception ignored) { }
+                try { client.connect(nodeId, deviceName); updates.setChannel(client.updateChannel()); connectionState(current, true); } catch (Exception ignored) { }
             }
         }, 3, 5, TimeUnit.SECONDS);
     }
@@ -584,7 +579,7 @@ public final class MainActivity extends ComponentActivity {
                 if (upright != frame) frame.recycle(); frame = upright;
             }
             long start = SystemClock.elapsedRealtime();
-            List<Detection> results = detector.detect(TensorImage.fromBitmap(frame));
+            List<Detection> results = detector.detect(frame);
             long elapsed = SystemClock.elapsedRealtime() - start;
             publish(results, elapsed, frame);
             Bitmap result = frame; frame = null;

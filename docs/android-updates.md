@@ -50,3 +50,28 @@ With the local orchestrator harness on port 8787 and the update server on port 8
 ```
 
 Tests exercise the real model, model download and cancellation, node registration and reports, a newer signed APK download, rejection of modified bytes and rejection of a different download origin. They do not approve Android installation permissions or press the final system confirmation.
+
+## Discover updates through the coordinator (0.5.5)
+
+Registration now returns a same-origin `update_channel` URL. The APK stores it
+on connect/reconnect, so the normal flow is Updates → Check → Download → Install.
+The source field is behind Change source for manually hosted channels. Existing
+APKs without discovery need one manual update or a saved channel first.
+
+The coordinator serves `/v1/updates/channel.json` and `/v1/updates/neural.apk` only
+with a registered node's session token. Reconnecting refreshes that URL after a
+coordinator restart. The signature, package, version, size and SHA checks remain
+in the Android client. Updates still require Android's installation confirmation.
+
+Stage an APK under the coordinator data directory before advertising an update:
+
+```sh
+python3 tools/publish_apk.py --apk path/to/neural.apk \
+  --directory path/to/coordinator/releases --aapt path/to/build-tools/aapt
+```
+
+The tool reads package/version from the APK, writes an immutable SHA-named file,
+and publishes release.json last. No APK or token is committed. In the desktop
+build, the directory is `~/Library/Application Support/Neural Board Desktop/coordinator/releases`.
+Fior's coordinator needs the same code and a staged APK if phones use his server.
+An update is not automatically published by a Git push.

@@ -24,8 +24,8 @@ final class ModelDiagnostics {
         if (interrupted) preferences.edit().putBoolean("opening", false).commit();
     }
     boolean interrupted() { return interrupted; }
-    void opening() {
-        preferences.edit().putBoolean("opening", true).putLong("opening_at", System.currentTimeMillis()).remove("error").commit();
+    void opening(String runtime) {
+        preferences.edit().putString("runtime",runtime).putBoolean("opening", true).putLong("opening_at", System.currentTimeMillis()).remove("error").commit();
     }
     void opened() { preferences.edit().putBoolean("opening", false).commit(); }
     void failed(Throwable error) {
@@ -43,6 +43,7 @@ final class ModelDiagnostics {
             .append("\nAndroid: ").append(Build.VERSION.RELEASE).append(" / API ").append(Build.VERSION.SDK_INT)
             .append("\nABIs: ").append(java.util.Arrays.toString(Build.SUPPORTED_ABIS))
             .append("\nProcess: ").append(Process.is64Bit() ? "64-bit" : "32-bit")
+            .append("\nDetector runtime: ").append(preferences.getString("runtime","not recorded"))
             .append("\nJava heap limit: ").append(Runtime.getRuntime().maxMemory() / 1048576).append(" MB")
             .append("\nPrevious opening interrupted: ").append(interrupted)
             .append("\nError: ").append(preferences.getString("error", "none recorded"));

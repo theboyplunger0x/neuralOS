@@ -37,4 +37,29 @@ public class DetectorTest {
             assertTrue("The offline model should identify a dog in the reference image", found);
         }
     }
+
+    @Test public void compatibilityCpuDetectsDogRepeatedly() throws Exception {
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getContext();
+        java.io.File file=new java.io.File(InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir(), "compat-test.tflite");
+        try (InputStream in=context.getAssets().open("efficientdet-lite0.tflite"); java.io.FileOutputStream out=new java.io.FileOutputStream(file)) {
+            byte[] buffer=new byte[16384]; int count;
+            while((count=in.read(buffer))!=-1)out.write(buffer,0,count);
+        }
+        try(LocalDetector detector=LocalDetector.openCpu(file);InputStream input=context.getAssets().open("dogs.jpg")) {
+            Bitmap image=BitmapFactory.decodeStream(input);
+            try {
+                for(int run=0;run<3;run++) {
+                    List<Detection> results=detector.detect(image);
+                    boolean found=false;
+                    for(Detection result:results) {
+                        if(result.getCategories().get(0).getLabel().equals("dog"))found=true;
+                        assertTrue(result.getBoundingBox().width()>0);assertTrue(result.getBoundingBox().height()>0);
+                        assertTrue(result.getBoundingBox().left>=0);assertTrue(result.getBoundingBox().right<=image.getWidth());
+                    }
+                    assertTrue("Compatibility interpreter should identify dog on run "+run,found);
+                }
+                assertFalse(image.isRecycled());
+            } finally {image.recycle();}
+        } finally {file.delete();}
+    }
 }
