@@ -29,20 +29,26 @@ save(1024,1024,root+"/desktop/icon.png") {
  NSColor(calibratedWhite:0.063,alpha:1).setFill();NSBezierPath(roundedRect:NSRect(x:0,y:0,width:1024,height:1024),xRadius:220,yRadius:220).fill()
  n(NSPoint(x:0,y:0),1024/48)
 }
-save(1500,500,root+"/brand/neural-banner-1500x500.png") {
- NSColor.black.setFill();NSRect(x:0,y:0,width:1500,height:500).fill()
- let font=NSFont(name:"HelveticaNeue-Medium",size:94)!
- ("neural" as NSString).draw(at:NSPoint(x:930,y:164),withAttributes:[.font:font,.foregroundColor:NSColor.white,.kern:-4])
- ("the power of the swarm in your hands." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
+let variants = [
+ ("swarm", "the power of the swarm", "in your hands."),
+ ("intelligence", "all your devices.", "one intelligence.")
+]
+var exports = ["neural-avatar-3000.png"]
+for (name, first, second) in variants {
+ for factor in [1,2] {
+  let file="neural-banner-\(name)-\(1500*factor)x\(500*factor).png"
+  save(1500*factor,500*factor,root+"/brand/"+file) {
+   NSGraphicsContext.current!.cgContext.scaleBy(x:CGFloat(factor),y:CGFloat(factor))
+   NSColor.black.setFill();NSRect(x:0,y:0,width:1500,height:500).fill()
+   ("neural" as NSString).draw(at:NSPoint(x:550,y:70),withAttributes:[.font:NSFont(name:"HelveticaNeue-Medium",size:122)!, .foregroundColor:NSColor.white,.kern:-5])
+   let attrs:[NSAttributedString.Key:Any] = [.font:NSFont(name:"HelveticaNeue",size:47)!, .foregroundColor:NSColor.white,.kern:-0.7]
+   (first as NSString).draw(at:NSPoint(x:555,y:244),withAttributes:attrs)
+   (second as NSString).draw(at:NSPoint(x:555,y:303),withAttributes:attrs)
+  }
+  exports.append(file)
+ }
 }
-save(3000,1000,root+"/brand/neural-banner-3000x1000.png") {
- NSGraphicsContext.current!.cgContext.scaleBy(x:2,y:2)
- NSColor.black.setFill();NSRect(x:0,y:0,width:1500,height:500).fill()
- let font=NSFont(name:"HelveticaNeue-Medium",size:94)!
- ("neural" as NSString).draw(at:NSPoint(x:930,y:164),withAttributes:[.font:font,.foregroundColor:NSColor.white,.kern:-4])
- ("the power of the swarm in your hands." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
-}
-for file in ["neural-avatar-3000.png","neural-banner-1500x500.png","neural-banner-3000x1000.png"] {
+for file in exports {
  let target=desktop+"/"+file
  if FileManager.default.fileExists(atPath:target) {try! FileManager.default.removeItem(atPath:target)}
  try! FileManager.default.copyItem(atPath:root+"/brand/"+file,toPath:target)
