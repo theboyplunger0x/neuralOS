@@ -40,19 +40,8 @@ for (name, first, second) in variants {
   save(1500*factor,500*factor,root+"/brand/"+file) {
    NSGraphicsContext.current!.cgContext.scaleBy(x:CGFloat(factor),y:CGFloat(factor))
    NSColor.black.setFill();NSRect(x:0,y:0,width:1500,height:500).fill()
-   let points:[NSPoint]=(0..<52).map {i in NSPoint(x:CGFloat(55+(i*137)%550),y:CGFloat(35+(i*83)%430))}
-   for i in points.indices {
-    for j in points.indices where j>i && hypot(points[j].x-points[i].x,points[j].y-points[i].y)<110 {
-     let line=NSBezierPath();line.move(to:points[i]);line.line(to:points[j]);line.lineWidth=0.8
-     NSColor(white:1,alpha:0.18).setStroke();line.stroke()
-    }
-    NSColor(white:1,alpha:i%6==0 ? 0.8:0.35).setFill()
-    let r:CGFloat=i%6==0 ? 2.8:1.6
-    NSBezierPath(ovalIn:NSRect(x:points[i].x-r,y:points[i].y-r,width:r*2,height:r*2)).fill()
-   }
-   let attrs:[NSAttributedString.Key:Any] = [.font:NSFont(name:"HelveticaNeue",size:54)!, .foregroundColor:NSColor.white,.kern:-0.7]
-   (first as NSString).draw(at:NSPoint(x:675,y:175),withAttributes:attrs)
-   (second as NSString).draw(at:NSPoint(x:675,y:244),withAttributes:attrs)
+   let attrs:[NSAttributedString.Key:Any] = [.font:NSFont(name:"HelveticaNeue",size:46)!, .foregroundColor:NSColor.white,.kern:-0.7]
+   ((first+" "+second) as NSString).draw(at:NSPoint(x:430,y:215),withAttributes:attrs)
   }
   exports.append(file)
  }
