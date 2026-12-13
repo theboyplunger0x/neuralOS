@@ -14,7 +14,7 @@ const OLLAMA_URL = (process.env.OLLAMA_URL || 'http://100.116.98.70:11434').repl
 const MODEL = process.env.OLLAMA_MODEL || 'qwen3.5:2b'
 if (/qwen3\.5:4b/.test(MODEL)) throw new Error('qwen3.5:4b no: la Mac no lo banca. Usá qwen3.5:2b.')
 const OFFLINE_MS = 15_000 // heartbeat del APK cada 5 s
-const DATA = join(dirname(fileURLToPath(import.meta.url)), 'data')
+const DATA = process.env.NEURAL_DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), 'data')
 const db = openDb(join(DATA, 'neuralos.db'))
 
 const AVATARS = ['🔵', '🟣', '🟢', '🟠', '🟡', '🔴', '⚪', '🟤']

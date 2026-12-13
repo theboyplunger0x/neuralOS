@@ -78,3 +78,7 @@ Task delivery should work without Internet when devices remain connected over a 
 ## Next implementation decision
 
 Agree on a small node-registration and task-response contract so the interface and APK can be developed independently. The stack, transport and initial models remain to be selected.
+
+## Desktop application
+
+The React interface can also run as a standalone Mac application with a local coordinator. See [Neural Desktop](desktop/README.md) for setup, packaging, model requirements and device connection addresses. The native Android APK remains separate.
