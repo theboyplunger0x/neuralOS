@@ -8,7 +8,7 @@ import android.view.View;
 
 /** Small native line icons, without fonts or emoji. */
 final class Glyph extends View {
-    static final int NETWORK = 0, CAMERA = 1, BACK = 2, SHUTTER = 3;
+    static final int NETWORK = 0, CAMERA = 1, BACK = 2, SHUTTER = 3, EYE = 4, DEVICE = 5;
     private final int kind;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private boolean active;
@@ -30,6 +30,12 @@ final class Glyph extends View {
             canvas.drawRoundRect(7, 14, 57, 50, 8, 8, paint); canvas.drawCircle(32, 32, 10, paint);
         } else if (kind == BACK) {
             canvas.drawLine(38, 22, 28, 32, paint); canvas.drawLine(28, 32, 38, 42, paint);
+        } else if (kind == EYE) {
+            canvas.drawOval(12, 23, 52, 41, paint); canvas.drawCircle(32, 32, 6, paint);
+            if (active) canvas.drawLine(14, 15, 50, 49, paint);
+        } else if (kind == DEVICE) {
+            canvas.drawRoundRect(19, 10, 45, 54, 5, 5, paint);
+            canvas.drawLine(27, 47, 37, 47, paint);
         } else {
             canvas.drawCircle(32, 32, 29, paint);
             paint.setStyle(Paint.Style.FILL);

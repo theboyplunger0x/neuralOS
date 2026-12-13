@@ -23,10 +23,11 @@ final class CoordinatorClient {
         }
         base = address.trim().replaceAll("/+$", "");
     }
-    String connect(String nodeId) throws Exception {
+    String connect(String nodeId) throws Exception { return connect(nodeId, Build.MANUFACTURER + " " + Build.MODEL); }
+    String connect(String nodeId, String deviceName) throws Exception {
         JSONObject body = new JSONObject();
         body.put("node_id", nodeId);
-        body.put("name", Build.MANUFACTURER + " " + Build.MODEL);
+        body.put("name", deviceName);
         body.put("capabilities", new JSONArray().put("object_detection"));
         JSONObject response = post("/v1/nodes/register", body);
         if (!nodeId.equals(response.getString("node_id"))) throw new IllegalStateException("Unexpected node response");

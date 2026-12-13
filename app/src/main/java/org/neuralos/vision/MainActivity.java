@@ -46,6 +46,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends ComponentActivity {
+    private static final int SETUP_NAME = 0, SETUP_CONNECT = 1, SETUP_MODEL = 2, HOME = 3, CAMERA = 4;
     private static final int BG = 0xFF101112, MUTED = 0xFF85878B;
     private final ExecutorService inference = Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService network = Executors.newSingleThreadScheduledExecutor();
@@ -65,7 +66,10 @@ public final class MainActivity extends ComponentActivity {
     private CoordinatorClient coordinator;
     private ModelStore models;
     private ScheduledFuture<?> heartbeat;
-    private String nodeId;
+    private String nodeId, deviceName;
+    private boolean setupComplete, modelReady, previewVisible = true, connected;
+    private TextView quietState;
+    private Glyph previewToggle;
     private volatile boolean running, destroyed;
     private volatile int session, operation;
     private boolean resumed;
@@ -89,12 +93,17 @@ public final class MainActivity extends ComponentActivity {
         setContentView(host);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (screen == 2) { stopCamera(); showModel(true); }
-                else if (screen == 1) disconnect();
+                if (screen == CAMERA) { stopCamera(); showHome(false); }
+                else if (screen == SETUP_MODEL) { operation++; if (setupComplete) returnHome(); else showConnect(true); }
+                else if (screen == SETUP_CONNECT) { operation++; if (setupComplete) returnHome(); else showName(true); }
                 else finish();
             }
         });
-        showConnect(false);
+        deviceName = getPreferences(MODE_PRIVATE).getString("device_name", android.os.Build.MODEL);
+        setupComplete = getPreferences(MODE_PRIVATE).getBoolean("setup_complete", false);
+        previewVisible = getPreferences(MODE_PRIVATE).getBoolean("preview_visible", true);
+        if (setupComplete) { showHome(false); restoreSession(); }
+        else showName(false);
     }
     private LinearLayout newPage(int next, boolean slide) {
         screen = next;
@@ -117,7 +126,10 @@ public final class MainActivity extends ComponentActivity {
         if (back) {
             Glyph button = new Glyph(this, Glyph.BACK);
             button.setContentDescription("Back");
-            button.setOnClickListener(v -> { if (screen == 2) { stopCamera(); showModel(true); } else disconnect(); });
+            button.setOnClickListener(v -> {
+                if (screen == SETUP_MODEL) { operation++; if (setupComplete) returnHome(); else showConnect(true); }
+                else if (screen == SETUP_CONNECT) { operation++; if (setupComplete) returnHome(); else showName(true); }
+            });
             bar.addView(button, new LinearLayout.LayoutParams(dp(44), dp(48)));
         }
         TextView brand = text("neuralOS", 20, Color.WHITE);
@@ -149,9 +161,148 @@ public final class MainActivity extends ComponentActivity {
         size.topMargin = dp(28); size.bottomMargin = dp(32);
         target.addView(track, size);
     }
-    private void showConnect(boolean slide) {
-        LinearLayout target = newPage(0, slide);
+    private void showName(boolean slide) {
+        LinearLayout target = newPage(SETUP_NAME, slide);
         header(target, false, "01 / 03");
+        spacer(target, 1);
+        target.addView(new Glyph(this, Glyph.DEVICE), new LinearLayout.LayoutParams(dp(64), dp(64)));
+        heading(target, "Name your\ndevice");
+        EditText name = input(deviceName, "Device name");
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
+        target.addView(name, new LinearLayout.LayoutParams(-1, dp(56)));
+        state = text("", 13, MUTED);
+        target.addView(state);
+        spacer(target, 1.3f);
+        Button next = button("Continue");
+        next.setOnClickListener(v -> {
+            String value = name.getText().toString().trim();
+            if (value.isEmpty()) { state.setText("Choose a device name"); return; }
+            deviceName = value;
+            getPreferences(MODE_PRIVATE).edit().putString("device_name", value).apply();
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(name.getWindowToken(), 0);
+            showConnect(true);
+        });
+        target.addView(next, new LinearLayout.LayoutParams(-1, dp(54)));
+        steps(target, 0);
+    }
+    private EditText input(String value, String description) {
+        EditText field = new EditText(this);
+        field.setSingleLine(true); field.setText(value); field.setTextColor(Color.WHITE);
+        field.setTextSize(15); field.setContentDescription(description);
+        field.setPadding(dp(16), 0, dp(16), 0);
+        field.setBackground(surface(0xFF191B1F, 12, 0xFF303236));
+        return field;
+    }
+    private void returnHome() {
+        if (detector != null) modelReady = true;
+        showHome(false);
+        if (coordinator != null) startHeartbeat(operation);
+        if (!modelReady) restoreSession();
+    }
+    private void completeSetup() {
+        setupComplete = true;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("setup_complete", true).apply();
+        showHome(true);
+    }
+    private void showHome(boolean slide) {
+        LinearLayout target = newPage(HOME, slide);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brand = text("neuralOS", 20, Color.WHITE);
+        top.addView(brand, new LinearLayout.LayoutParams(0, dp(68), 1));
+        Glyph settings = new Glyph(this, Glyph.DEVICE);
+        settings.setContentDescription("Device settings");
+        settings.setOnClickListener(v -> deviceSettings());
+        top.addView(settings, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        target.addView(top);
+        spacer(target, .5f);
+        heading(target, deviceName);
+        connection = text(connected ? "Connected" : "Offline", 13, MUTED);
+        connection.setPadding(0, 0, 0, dp(38));
+        connection.setOnClickListener(v -> showConnect(false));
+        target.addView(connection);
+        TextView label = text("AVAILABLE", 11, MUTED);
+        label.setLetterSpacing(.12f);
+        label.setPadding(0, 0, 0, dp(14));
+        target.addView(label);
+        LinearLayout capability = new LinearLayout(this);
+        capability.setGravity(Gravity.CENTER_VERTICAL);
+        capability.setPadding(dp(12), dp(14), dp(16), dp(14));
+        capability.setBackground(surface(0xFF191B1F, 14, 0xFF303236));
+        capability.addView(new Glyph(this, Glyph.CAMERA), new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL); words.setPadding(dp(12), 0, 0, 0);
+        words.addView(text("Camera", 18, Color.WHITE));
+        words.addView(text(modelReady ? "Object detection" : "Loading model…", 12, MUTED));
+        capability.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView open = text("Open", 13, Color.WHITE);
+        capability.addView(open);
+        capability.setContentDescription("Open camera, object detection");
+        capability.setOnClickListener(v -> {
+            if (modelReady) { showCamera(); requestCamera(); }
+        });
+        target.addView(capability, new LinearLayout.LayoutParams(-1, -2));
+        spacer(target, 1.5f);
+        TextView footer = text("EfficientDet Lite0 · On device", 12, MUTED);
+        footer.setPadding(0, 0, 0, dp(32));
+        target.addView(footer);
+    }
+    private void deviceSettings() {
+        new android.app.AlertDialog.Builder(this).setTitle(deviceName)
+            .setItems(new String[]{"Device name", "Orchestrator"}, (dialog, item) -> {
+                if (item == 1) { showConnect(false); return; }
+                EditText name = input(deviceName, "Device name");
+                name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
+                new android.app.AlertDialog.Builder(this).setTitle("Device name").setView(name)
+                    .setNegativeButton("Cancel", null).setPositiveButton("Save", (d, which) -> {
+                        String value = name.getText().toString().trim();
+                        if (value.isEmpty()) return;
+                        deviceName = value;
+                        getPreferences(MODE_PRIVATE).edit().putString("device_name", value).apply();
+                        if (coordinator != null) network.execute(() -> {
+                            int current = operation;
+                            try { coordinator.connect(nodeId, deviceName); connectionState(current, true); }
+                            catch (Exception error) { connectionState(current, false); }
+                        });
+                        showHome(false);
+                    }).show();
+            }).setNegativeButton("Close", null).show();
+    }
+    private void restoreSession() {
+        int current = operation;
+        inference.execute(() -> {
+            try {
+                if (models.installed()) prepareModelOnWorker(current);
+                else main.execute(() -> { if (!destroyed && current == operation && screen == HOME) showModel(false); });
+            } catch (Exception | LinkageError error) {
+                main.execute(() -> { if (!destroyed && current == operation && screen == HOME) showModel(false); });
+            }
+        });
+        String endpoint = getPreferences(MODE_PRIVATE).getString("address", "");
+        if (endpoint.isEmpty()) return;
+        network.execute(() -> {
+            try {
+                CoordinatorClient client = new CoordinatorClient(endpoint);
+                coordinator = client;
+                client.connect(nodeId, deviceName);
+                connectionState(current, true);
+            } catch (Exception error) { connectionState(current, false); }
+            main.execute(() -> { if (!destroyed && current == operation) startHeartbeat(current); });
+        });
+    }
+    private void togglePreview() {
+        previewVisible = !previewVisible;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("preview_visible", previewVisible).apply();
+        vision.clear();
+        vision.setVisibility(previewVisible ? View.VISIBLE : View.INVISIBLE);
+        quietState.setVisibility(previewVisible ? View.GONE : View.VISIBLE);
+        quietState.setText(running ? "Camera is running\nPreview hidden" : "Camera paused");
+        previewToggle.setActive(!previewVisible);
+        previewToggle.setContentDescription(previewVisible ? "Hide preview" : "Show preview");
+    }
+    private void showConnect(boolean slide) {
+        LinearLayout target = newPage(SETUP_CONNECT, slide);
+        header(target, true, setupComplete ? "" : "02 / 03");
         spacer(target, 1);
         target.addView(new Glyph(this, Glyph.NETWORK), new LinearLayout.LayoutParams(dp(64), dp(64)));
         heading(target, "Connect to\norchestrator");
@@ -174,7 +325,8 @@ public final class MainActivity extends ComponentActivity {
         action = button("Connect");
         action.setOnClickListener(v -> connect());
         target.addView(action, new LinearLayout.LayoutParams(-1, dp(54)));
-        steps(target, 0);
+        if (!setupComplete) steps(target, 1);
+        else action.setPadding(0, dp(12), 0, dp(12));
     }
     private void connect() {
         String endpoint = address.getText().toString().trim();
@@ -185,16 +337,16 @@ public final class MainActivity extends ComponentActivity {
         network.execute(() -> {
             try {
                 CoordinatorClient candidate = new CoordinatorClient(endpoint);
-                candidate.connect(nodeId);
+                candidate.connect(nodeId, deviceName);
                 boolean installed = models.installed();
                 main.execute(() -> {
                     if (destroyed || current != operation) return;
-                    coordinator = candidate;
+                    coordinator = candidate; connected = true;
                     getPreferences(MODE_PRIVATE).edit().putString("address", endpoint).apply();
                     ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(), 0);
                     startHeartbeat(current);
-                    showModel(true);
-                    if (installed) prepareModel(current);
+                    if (setupComplete && modelReady) showHome(false);
+                    else { showModel(!setupComplete); if (installed) prepareModel(current); }
                 });
             } catch (Exception error) {
                 main.execute(() -> {
@@ -206,8 +358,8 @@ public final class MainActivity extends ComponentActivity {
         });
     }
     private void showModel(boolean slide) {
-        LinearLayout target = newPage(1, slide);
-        header(target, true, "02 / 03");
+        LinearLayout target = newPage(SETUP_MODEL, slide);
+        header(target, true, setupComplete ? "" : "03 / 03");
         spacer(target, 1);
         target.addView(new Glyph(this, Glyph.CAMERA), new LinearLayout.LayoutParams(dp(64), dp(64)));
         heading(target, "Add vision.");
@@ -226,13 +378,13 @@ public final class MainActivity extends ComponentActivity {
         state.setPadding(0, dp(14), 0, 0);
         target.addView(state);
         spacer(target, 1.3f);
-        action = button(detector == null ? "Download model" : "Open camera");
+        action = button(modelReady ? "Continue" : "Download model");
         action.setOnClickListener(v -> {
-            if (detector != null) { showCamera(); requestCamera(); }
+            if (modelReady) completeSetup();
             else downloadModel();
         });
         target.addView(action, new LinearLayout.LayoutParams(-1, dp(54)));
-        steps(target, 1);
+        if (!setupComplete) steps(target, 2);
     }
     private void downloadModel() {
         action.setEnabled(false); action.setText("Downloading…");
@@ -241,7 +393,7 @@ public final class MainActivity extends ComponentActivity {
         inference.execute(() -> {
             try {
                 if (!models.installed()) models.download(percent -> main.execute(() -> {
-                    if (!destroyed && operation == current && screen == 1) {
+                    if (!destroyed && operation == current && screen == SETUP_MODEL) {
                         progress.setProgress(percent, true); state.setText(percent + "%");
                     }
                 }), () -> destroyed || operation != current);
@@ -250,7 +402,7 @@ public final class MainActivity extends ComponentActivity {
         });
     }
     private void prepareModel(int current) {
-        if (screen != 1) return;
+        if (screen != SETUP_MODEL) return;
         action.setEnabled(false); action.setText("Opening model…");
         inference.execute(() -> {
             try { prepareModelOnWorker(current); } catch (Exception | LinkageError error) { modelFailed(current); }
@@ -264,35 +416,41 @@ public final class MainActivity extends ComponentActivity {
             detector = ObjectDetector.createFromFileAndOptions(models.file(), options);
         }
         main.execute(() -> {
-            if (destroyed || current != operation || screen != 1) return;
-            showCamera();
-            if (resumed) requestCamera();
+            if (destroyed || current != operation) return;
+            modelReady = true;
+            if (screen == SETUP_MODEL) completeSetup();
+            else if (screen == HOME) showHome(false);
         });
     }
     private void modelFailed(int current) {
         main.execute(() -> {
-            if (destroyed || current != operation || screen != 1) return;
+            if (destroyed || current != operation || screen != SETUP_MODEL) return;
             state.setText("Download or model unavailable. Try again.");
             action.setText("Retry"); action.setEnabled(true);
         });
     }
     private void showCamera() {
-        LinearLayout target = newPage(2, true);
+        LinearLayout target = newPage(CAMERA, false);
         target.setPadding(0, 0, 0, 0);
         FrameLayout stage = new FrameLayout(this);
         vision = new VisionView(this);
         stage.addView(vision, new FrameLayout.LayoutParams(-1, -1));
+        quietState = text("Camera paused", 18, Color.WHITE);
+        quietState.setGravity(Gravity.CENTER);
+        stage.addView(quietState, new FrameLayout.LayoutParams(-1, -1));
+        quietState.setVisibility(previewVisible ? View.GONE : View.VISIBLE);
+        vision.setVisibility(previewVisible ? View.VISIBLE : View.INVISIBLE);
         LinearLayout top = new LinearLayout(this);
         top.setPadding(dp(16), 0, dp(24), 0);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setBackgroundColor(0xCC101112);
         Glyph back = new Glyph(this, Glyph.BACK);
-        back.setContentDescription("Back to model");
-        back.setOnClickListener(v -> { stopCamera(); showModel(true); });
+        back.setContentDescription("Back to device");
+        back.setOnClickListener(v -> { stopCamera(); showHome(false); });
         top.addView(back, new LinearLayout.LayoutParams(dp(48), dp(60)));
         TextView title = text("Vision", 17, Color.WHITE);
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        connection = text("Connected", 12, MUTED);
+        connection = text(connected ? "Connected" : "Offline", 12, MUTED);
         top.addView(connection);
         stage.addView(top, new FrameLayout.LayoutParams(-1, dp(60), Gravity.TOP));
         LinearLayout controls = new LinearLayout(this);
@@ -306,8 +464,22 @@ public final class MainActivity extends ComponentActivity {
         shutter.setContentDescription("Start camera");
         shutter.setOnClickListener(v -> { if (running) stopCamera(); else requestCamera(); });
         LinearLayout.LayoutParams shutterSize = new LinearLayout.LayoutParams(dp(76), dp(76));
-        shutterSize.topMargin = dp(14);
-        controls.addView(shutter, shutterSize);
+        shutterSize.topMargin = 0;
+        LinearLayout cameraActions = new LinearLayout(this);
+        cameraActions.setGravity(Gravity.CENTER);
+        View balance = new View(this);
+        LinearLayout.LayoutParams wing = new LinearLayout.LayoutParams(0, dp(52), 1);
+        cameraActions.addView(balance, wing);
+        cameraActions.addView(shutter, shutterSize);
+        LinearLayout previewArea = new LinearLayout(this);
+        previewArea.setGravity(Gravity.CENTER);
+        previewToggle = new Glyph(this, Glyph.EYE);
+        previewToggle.setActive(!previewVisible);
+        previewToggle.setContentDescription(previewVisible ? "Hide preview" : "Show preview");
+        previewToggle.setOnClickListener(v -> togglePreview());
+        previewArea.addView(previewToggle, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        cameraActions.addView(previewArea, new LinearLayout.LayoutParams(0, dp(76), 1));
+        controls.addView(cameraActions, new LinearLayout.LayoutParams(-1, dp(90)));
         stage.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         target.addView(stage, new LinearLayout.LayoutParams(-1, -1));
     }
@@ -321,14 +493,15 @@ public final class MainActivity extends ComponentActivity {
                 connectionState(current, true);
             } catch (Exception error) {
                 connectionState(current, false);
-                try { client.connect(nodeId); connectionState(current, true); } catch (Exception ignored) { }
+                try { client.connect(nodeId, deviceName); connectionState(current, true); } catch (Exception ignored) { }
             }
         }, 3, 5, TimeUnit.SECONDS);
     }
     private void connectionState(int current, boolean connected) {
         main.execute(() -> {
             if (destroyed || current != operation) return;
-            if (screen == 2 && connection != null) connection.setText(connected ? "Connected" : "Reconnecting…");
+            this.connected = connected;
+            if ((screen == CAMERA || screen == HOME) && connection != null) connection.setText(connected ? "Connected" : "Reconnecting…");
         });
     }
     private void publish(List<Detection> detections, long elapsed, Bitmap frame) {
@@ -356,7 +529,7 @@ public final class MainActivity extends ComponentActivity {
         });
     }
     private void requestCamera() {
-        if (screen != 2 || detector == null) return;
+        if (screen != CAMERA || detector == null) return;
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, 10); return;
         }
@@ -364,7 +537,7 @@ public final class MainActivity extends ComponentActivity {
     }
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (screen != 2) return;
+        if (screen != CAMERA) return;
         if (code == 10 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && resumed) startCamera();
         else state.setText("Allow camera access to start");
     }
@@ -374,6 +547,7 @@ public final class MainActivity extends ComponentActivity {
         int current = ++session;
         state.setText("Opening camera…");
         shutter.setActive(true); shutter.setContentDescription("Stop camera");
+        quietState.setText("Camera is running\nPreview hidden");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
@@ -409,7 +583,7 @@ public final class MainActivity extends ComponentActivity {
             Bitmap result = frame; frame = null;
             main.execute(() -> {
                 if (!running || current != session || destroyed) { result.recycle(); return; }
-                vision.show(result, results);
+                if (previewVisible) vision.show(result, results); else result.recycle();
                 state.setText(results.size() + (results.size() == 1 ? " object · " : " objects · ") + elapsed + " ms");
             });
         } catch (Exception | LinkageError error) {
@@ -440,15 +614,10 @@ public final class MainActivity extends ComponentActivity {
         if (camera != null) camera.unbindAll();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (vision != null) vision.clear();
-        if (screen == 2) {
+        if (screen == CAMERA) {
             shutter.setActive(false); shutter.setContentDescription("Start camera"); state.setText("Ready");
+            quietState.setText("Camera paused");
         }
-    }
-    private void disconnect() {
-        operation++;
-        if (heartbeat != null) heartbeat.cancel(false);
-        stopCamera(); coordinator = null;
-        showConnect(true);
     }
     @Override protected void onStart() { super.onStart(); resumed = true; }
     @Override protected void onStop() { resumed = false; if (running) stopCamera(); super.onStop(); }
