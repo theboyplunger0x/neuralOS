@@ -23,7 +23,7 @@ function Icon({name}: {name: IconName}) {
 function Mark() {
   return <span className="neural-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path fill="currentColor" d="M13 34V15h6v3c2-3 5-4 8-3 6 1 8 4 8 10v9h-6v-9c0-4-1-5-4-5-4 0-6 2-6 6v8z"/></svg></span>
 }
-const memberName = (member?: Member) => member?.kind === 'bot' ? 'Neural' : member?.name ?? 'Device'
+const memberName = (member?: Member) => member?.kind === 'bot' ? 'neural' : member?.name ?? 'Device'
 
 export default function App() {
   const s = useCoord(source)
@@ -52,14 +52,13 @@ export default function App() {
   }
   const thread = sel?.kind==='thread' ? threads.find(t=>t.thread_id===sel.id) : undefined
   const member = sel?.kind==='member' ? s.members[sel.id] : undefined
-  const title = thread?.title ?? (member ? memberName(member) : sel?.kind==='overview' ? 'Overview' : sel?.kind==='new' ? 'New conversation' : 'Workspace')
   return <div className={`app ${collapsed ? 'sidebar-collapsed' : ''}`}>
     <Sidebar s={s} threads={threads} sel={sel} onSelect={setSel} collapsed={collapsed} onConnect={()=>setConnecting(true)} />
     <main className="main">
       <header className="topbar">
         <div className="crumbs">
           <button className="icon-button" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={()=>setCollapsed(!collapsed)}><Icon name="sidebar"/></button>
-          <Mark/><span className="header-name">Neural</span><span className="header-separator"/><span className="crumb-title">{title.replace(/@neuralos\s*/ig,'@Neural ')}</span>
+          <Mark/>
         </div>
         <div className="topbar-right">
           <button className="icon-button" aria-label="Network overview" title="Network overview" onClick={()=>setSel({kind:'overview'})}><Icon name="network"/></button>
@@ -91,7 +90,7 @@ function ConnectionDialog({onClose}: {onClose:()=>void}) {
   },[])
   return <dialog ref={ref} className="connect-dialog" onCancel={onClose} onClick={event=>{if(event.target===event.currentTarget)onClose()}}>
     <div className="dialog-heading"><h2>Connect a device</h2><button className="icon-button" aria-label="Close connection dialog" onClick={onClose}>×</button></div>
-    <p className="muted">Open Neural on your phone and enter this address.</p>
+    <p className="muted">Open neural on your phone and enter this address.</p>
     {addresses.length ? addresses.map(address=><button key={address} className="address-copy" onClick={()=>navigator.clipboard.writeText(address).then(()=>setCopied(address))}><code>{address}</code><span>{copied===address ? 'Copied' : 'Copy'}</span></button>) : <code className="address-copy">http://YOUR-MAC-IP:5173</code>}
     <p className="small muted">Use the same Wi-Fi or hotspot.</p>
   </dialog>
@@ -105,7 +104,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     return { error }
   }
   componentDidCatch(error: Error) {
-    console.error('[Neural UI]', error)
+    console.error('[neural UI]', error)
   }
   render() {
     if (!this.state.error) return this.props.children
@@ -200,7 +199,7 @@ function ChannelView({ s, threads, onThread, onSend, fresh = false, onConnect }:
           })}</>}
         </div>
       </div>
-      <Composer disabled={!s.connected} placeholder={fresh ? "Message Neural…" : "Message Neural…"} onSend={onSend} />
+      <Composer disabled={!s.connected} placeholder={fresh ? "Message neural…" : "Message neural…"} onSend={onSend} />
     </section>
   )
 }
@@ -293,7 +292,7 @@ function TaskStatus({threadId}: {threadId:string}) {
   const task = tasks.filter(t=>t.thread_id===threadId).at(-1)
   if(unavailable) return <div className="col board-task-state" role="status">Task status unavailable</div>
   if(!task) return null
-  const labels: Record<string,string> = {ready:'Waiting',claimed:'Neural is working',completed:'Completed',failed:'Failed',waiting:'Waiting',blocked:'Needs attention',canceled:'Canceled'}
+  const labels: Record<string,string> = {ready:'Waiting',claimed:'neural is working',completed:'Completed',failed:'Failed',waiting:'Waiting',blocked:'Needs attention',canceled:'Canceled'}
   return <div className="col board-task-state" data-state={task.state} role="status">{labels[task.state]??task.state}</div>
 }
 
@@ -345,7 +344,7 @@ function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (
           <div ref={end} />
         </div>
       </div>
-      <Composer disabled={!s.connected} placeholder={withBot ? 'Message Neural…' : 'Message @Neural…'} onSend={onSend} />
+      <Composer disabled={!s.connected} placeholder={withBot ? 'Message neural…' : 'Message @neural…'} onSend={onSend} />
     </section>
   )
 }
@@ -394,7 +393,7 @@ function Rich({ text }: { text: string }) {
       {content.split(/(@\w+)/g).map((p, i) =>
         p.startsWith('@') ? (
           <span key={i} className="mention">
-            {p.toLowerCase()==='@neuralos' ? '@Neural' : p}
+            {p.toLowerCase()==='@neuralos' ? '@neural' : p}
           </span>
         ) : (
           p

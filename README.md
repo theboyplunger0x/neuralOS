@@ -1,8 +1,68 @@
-# Neural
+# neural
 
 A local AI network powered by everyday devices.
 
-Neural connects phones and computers so they can run AI models locally and collaborate. Each device is a node that contributes its available capabilities: compute, camera, microphone or task coordination.
+neural connects phones and computers so they can run AI models locally and collaborate. Each device is a node that contributes its available capabilities: compute, camera, microphone or task coordination.
+
+## This branch: desktop preview
+
+Branch: `codex/board-desktop`. This version keeps neural's visual identity and
+organizes work around a workspace, conversations, members and a network map.
+The header uses only the logo. Typography and navigation targets are larger,
+with more spacing and stronger secondary-text contrast.
+
+### Implemented in this version
+
+- A new coordinator request creates a local task, claimed by neural.
+- The coordinator answers using local Ollama and the latest available camera reports.
+- The answer is recorded and the task becomes completed or failed.
+- The conversation displays its task state.
+- Task records survive reopening the local database.
+- Existing Android registration, heartbeat and reporting contracts remain unchanged.
+
+The task ledger uses `@vercel/board` 0.80.0 with its local SQLite backend.
+No Vercel account or managed cloud backend is required for this flow.
+Chat history still uses neural's existing database. This is an incremental
+integration, not a replacement of all chat persistence.
+
+### Run and compare
+
+1. From the repository root, run `npm install --legacy-peer-deps`.
+2. Install UI dependencies with `npm --prefix ui install`.
+3. Run Ollama locally with `qwen3.5:2b` available.
+4. Run `npm run package:mac`.
+5. Open `output/desktop/neural preview-darwin-arm64/neural preview.app`.
+6. Start a conversation and send a request. Its state should move from working
+   to completed, or failed if inference fails.
+
+This preview uses UI port 18778, coordinator port 8798 and separate application
+data under `Neural Board Desktop`. The previous desktop app remains separate.
+Phones testing this instance must connect to the Mac's LAN address on port 18778.
+Devices need the same local network; initial package and model downloads need
+internet. The APK itself has not been changed by this branch.
+
+### Verified and pending
+
+Validated: UI production build, packaged Mac chat with local Ollama, task
+completion visible in the UI/API, persisted results and failures after reopening
+the database, exclusive concurrent claims and rejection of a released owner's
+late completion. Dependency audit: zero reported vulnerabilities at validation.
+Run `node --test server/board.test.mjs` for the task checks.
+
+Pending: task dispatch to Android workers, resource-based assignment, coordinator
+election, replication and automatic resumption of interrupted inference. The
+current coordinator claims its own tasks. A persisted task does not mean an
+interrupted model call resumes automatically. This version has not been validated
+with physical phones against the new task ledger.
+
+The coordinator is intended for a trusted local network. No generic task-ledger
+write API is exposed. The read-only UI endpoint returns the latest 50 tasks.
+
+Technical implementation: [Desktop notes](desktop/README.md).
+Upstream dependency and license: [Vercel Board, Apache-2.0](https://github.com/vercel/board).
+
+The sections below describe the broader product vision and target experiments;
+they are not a claim that every planned capability is implemented.
 
 ## Vision
 
@@ -81,4 +141,4 @@ Agree on a small node-registration and task-response contract so the interface a
 
 ## Desktop application
 
-The React interface can also run as a standalone Mac application with a local coordinator. See [Neural Desktop](desktop/README.md) for setup, packaging, model requirements and device connection addresses. The native Android APK remains separate.
+The React interface can also run as a standalone Mac application with a local coordinator. See [neural desktop](desktop/README.md) for setup, packaging, model requirements and device connection addresses. The native Android APK remains separate.

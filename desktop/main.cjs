@@ -9,12 +9,12 @@ let mainWindow, webServer, child, quitting = false;
 const root = path.join(__dirname, '..');
 const publicDir = path.join(root, 'ui', 'dist');
 const port = Number(process.env.NEURAL_DESKTOP_PORT || 18778);
-app.setName('Neural Board');
+app.setName('neural');
 app.setPath('userData',path.join(app.getPath('appData'),'Neural Board Desktop'));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if(mainWindow) { if(mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
-  app.whenReady().then(start).catch(error => { dialog.showErrorBox('Neural could not start', error.message); app.quit(); });
+  app.whenReady().then(start).catch(error => { dialog.showErrorBox('neural could not start', error.message); app.quit(); });
 }
 async function healthy() {
   try { const r = await fetch(backend + '/v1/health', {signal:AbortSignal.timeout(800)}); return r.ok && (await r.json()).orchestrator === 'Neural'; }
@@ -74,7 +74,7 @@ async function start() {
   });
   await new Promise((resolve,reject)=>{webServer.once('error',reject);webServer.listen(port,'0.0.0.0',resolve);});
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {label:'Neural',submenu:[{role:'about'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},
+    {label:'neural',submenu:[{role:'about'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},
     {role:'editMenu'}, {role:'viewMenu'}, {role:'windowMenu'}
   ]));
   createWindow();
@@ -82,7 +82,7 @@ async function start() {
 }
 function createWindow() {
   mainWindow = new BrowserWindow({width:1280,height:840,minWidth:760,minHeight:560,
-    title:'Neural',backgroundColor:'#101010',titleBarStyle:'hiddenInset',trafficLightPosition:{x:18,y:20},
+    title:'neural',backgroundColor:'#101010',titleBarStyle:'hiddenInset',trafficLightPosition:{x:18,y:20},
     webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});
   mainWindow.webContents.setWindowOpenHandler(({url})=>{if(/^https?:\/\//.test(url))shell.openExternal(url);return{action:'deny'};});
   mainWindow.webContents.on('will-navigate',(event,url)=>{if(new URL(url).origin!==`http://127.0.0.1:${port}`)event.preventDefault();});

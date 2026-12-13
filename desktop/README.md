@@ -1,4 +1,4 @@
-# Neural Desktop
+# neural Desktop
 
 A macOS application around the React interface and the local coordinator. Android stays a separate native APK.
 
@@ -44,7 +44,7 @@ The TypeScript production build, dependency audit and packaged startup were chec
 
 ## Board desktop experiment
 
-Branch `codex/board-desktop` builds `Neural Board.app` with its own bundle ID,
+Branch `codex/board-desktop` builds `neural preview.app` with its own bundle ID,
 `Neural Board Desktop` application data, UI port 18778 and coordinator port 8798.
 The previous Neural desktop app and its data remain separate.
 
