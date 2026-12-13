@@ -323,7 +323,7 @@ function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (
 function Avatar({ m, size = 28 }: { m?: Member; size?: number }) {
   return (
     <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.5 }}>
-      <RobotAvatar seed={m?.id ?? 'unknown'} coordinator={m?.kind === 'bot'}/>
+      <RobotAvatar seed={m?.id ?? 'unknown'} robot={m?.kind === 'bot' || m?.kind === 'node'}/>
       {m && <span className={`dot ${m.status}`} />}
     </span>
   )

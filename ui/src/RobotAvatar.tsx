@@ -5,10 +5,18 @@ function identity(seed: string) {
   for (const char of seed) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
   return (hash >>> 0) % COLORS.length
 }
-export function RobotAvatar({seed, coordinator = false}: {seed: string; coordinator?: boolean}) {
-  const variant = coordinator ? 0 : identity(seed)
+export function RobotAvatar({seed, robot = false}: {seed: string; robot?: boolean}) {
+  const variant = identity(seed)
   return <svg className="robot-avatar" viewBox="0 0 68 72" fill="none" aria-hidden="true">
-    <circle cx="34" cy="36" r="26" fill={COLORS[variant]}/>
+    {robot ? <g>
+      <path d="M34 17V10" stroke={COLORS[variant]} strokeWidth="3" strokeLinecap="round"/>
+      <circle cx="34" cy="8" r="3" fill={COLORS[variant]}/>
+      <rect x="10" y="19" width="48" height="39" rx="11" fill={COLORS[variant]}/>
+      <path d="M6 32v13 M62 32v13" stroke={COLORS[variant]} strokeWidth="5" strokeLinecap="round"/>
+      <circle cx="25" cy="35" r="4" fill="white"/>
+      <circle cx="43" cy="35" r="4" fill="white"/>
+      <path d="M27 47h14" stroke="white" strokeWidth="3" strokeLinecap="round"/>
+    </g> : <circle cx="34" cy="36" r="26" fill={COLORS[variant]}/>}
   </svg>
 }
 
