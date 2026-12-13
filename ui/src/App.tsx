@@ -1,11 +1,12 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { RobotAvatar, ReactionIcon, REACTIONS, reactionLabel } from './RobotAvatar'
 import { CoordSource } from './data/coordSource'
 import type { ChatMessage, Member, Thread, ThreadLabel } from './data/protocol'
 import { useCoord, type State } from './data/store'
 
 const source = new CoordSource()
 const ME = 'fior'
-const PICKER = ['✅', '👀', '👍', '🔥', '❌']
+const PICKER = REACTIONS
 
 type Sel = { kind: 'channel' } | { kind: 'thread'; id: string } | { kind: 'member'; id: string } | { kind: 'overview' } | { kind: 'activity' } | { kind: 'new' }
 type IconName = 'sidebar' | 'plus' | 'chat' | 'network' | 'activity' | 'camera' | 'sun' | 'moon' | 'connect'
@@ -333,7 +334,7 @@ function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (
 function Avatar({ m, size = 28 }: { m?: Member; size?: number }) {
   return (
     <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.5 }}>
-      {m?.kind === 'bot' ? <Mark/> : m?.kind === 'node' ? <Icon name="camera"/> : (m?.name?.slice(0,1) ?? '?')}
+      <RobotAvatar seed={m?.id ?? 'unknown'} coordinator={m?.kind === 'bot'}/>
       {m && <span className={`dot ${m.status}`} />}
     </span>
   )
@@ -366,9 +367,10 @@ function typingText(ids: string[], s: State) {
 }
 
 function Rich({ text }: { text: string }) {
+  const content = text.replace(/[\p{Extended_Pictographic}\uFE0F\u200D\u20E3]/gu, '')
   return (
     <>
-      {text.split(/(@\w+)/g).map((p, i) =>
+      {content.split(/(@\w+)/g).map((p, i) =>
         p.startsWith('@') ? (
           <span key={i} className="mention">
             {p.toLowerCase()==='@neuralos' ? '@Neural' : p}
@@ -421,28 +423,31 @@ function Message({ m, s, onMember }: { m: ChatMessage; s: State; onMember: (id: 
               <button
                 key={e}
                 className={`reaction ${mine ? 'mine' : ''}`}
-                title={who.map((r) => s.members[r.author_id]?.name ?? r.author_id).join(', ')}
+                title={reactionLabel(e)+' · '+who.map(r=>s.members[r.author_id] ? memberName(s.members[r.author_id]) : r.author_id).join(', ')}
+                aria-label={reactionLabel(e)+' reaction, '+who.length}
                 onClick={() => toggle(e)}
               >
-                {e} <span className="mono small">{who.length}</span>
+                <ReactionIcon value={e}/> <span className="mono small">{who.length}</span>
               </button>
             )
           })}
           <span className="picker-wrap">
             <button data-testid="add-reaction" className="reaction add" aria-label="Add reaction" onClick={() => setPicker((p) => !p)}>
-              +☺
+              <Icon name="plus"/>
             </button>
             {picker && (
               <span className="picker" onMouseLeave={() => setPicker(false)}>
                 {PICKER.map((e) => (
                   <button
                     key={e}
+                    aria-label={'React: '+reactionLabel(e)}
+                    title={reactionLabel(e)}
                     onClick={() => {
                       if (!reactions.some((r) => r.emoji === e && r.author_id === ME)) toggle(e)
                       setPicker(false)
                     }}
                   >
-                    {e}
+                    <ReactionIcon value={e}/>
                   </button>
                 ))}
               </span>

@@ -17,7 +17,7 @@ const OFFLINE_MS = 15_000 // heartbeat del APK cada 5 s
 const DATA = process.env.NEURAL_DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), 'data')
 const db = openDb(join(DATA, 'neuralos.db'))
 
-const AVATARS = ['🔵', '🟣', '🟢', '🟠', '🟡', '🔴', '⚪', '🟤']
+const AVATARS = Array.from({length:8},(_,index)=>`robot:${index}`)
 /** Calibración del lugar (§7). Al UI solo se manda lo de cámaras registradas: vacío hasta que se registre un celu. */
 const MAP_CONFIG = {
   zones: { A: 'puerta', B: 'mesa izquierda', C: 'escenario', D: 'mesa derecha' },
@@ -54,8 +54,8 @@ function persist(e) {
 
 /* ───────── miembros ───────── */
 
-const HUMAN = { id: 'fior', name: 'Fior', avatar: '👤', kind: 'human', status: 'online', battery: null }
-const BOT = { id: 'neuralos', name: 'neuralos', avatar: '🧠', kind: 'bot', status: 'online', battery: null }
+const HUMAN = { id: 'fior', name: 'Fior', avatar: 'robot:human', kind: 'human', status: 'online', battery: null }
+const BOT = { id: 'neuralos', name: 'Neural', avatar: 'robot:coordinator', kind: 'bot', status: 'online', battery: null }
 
 function nodeMember(n) {
   const alive = n.seen && now() - n.seen < OFFLINE_MS
@@ -224,7 +224,7 @@ async function reply(thread_id) {
   } catch (err) {
     const why = ctrl.signal.aborted ? String(ctrl.signal.reason?.message ?? ctrl.signal.reason) : String(err?.message ?? err)
     console.warn('[ollama] error:', why)
-    const ev = env('chat.message', { ...msg, text: `⚠️ No pude responder: ${why}${text ? `\n\n(parcial) ${text}` : ''}`, meta: { error: true } }, { thread_id })
+    const ev = env('chat.message', { ...msg, text: `No pude responder: ${why}${text ? `\n\n(parcial) ${text}` : ''}`, meta: { error: true } }, { thread_id })
     persist(ev)
     broadcast(ev)
   } finally {
