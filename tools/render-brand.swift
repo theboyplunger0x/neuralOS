@@ -50,7 +50,7 @@ save(1500,500,root+"/brand/neural-banner-1500x500.png") {
  }
  let font=NSFont(name:"HelveticaNeue-Medium",size:94)!
  ("neural" as NSString).draw(at:NSPoint(x:930,y:164),withAttributes:[.font:font,.foregroundColor:NSColor.white,.kern:-4])
- ("your hardware. one local intelligence." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
+ ("many devices. one mind." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
 }
 for file in ["neural-avatar-3000.png","neural-banner-1500x500.png"] {
  let target=desktop+"/"+file
