@@ -35,6 +35,10 @@ export function openDb(file) {
       image_height INTEGER NOT NULL, objects TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS reports_member ON reports(member_id, received_ms);
+    CREATE TABLE IF NOT EXISTS watches (
+      watch_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, label TEXT NOT NULL, label_es TEXT, node_id TEXT,
+      created_ts INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'active', fired_ts INTEGER, fired_by TEXT, confidence REAL
+    );
     CREATE TABLE IF NOT EXISTS events (
       id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, type TEXT NOT NULL, thread_id TEXT, payload TEXT NOT NULL
     );
@@ -64,6 +68,10 @@ export function openDb(file) {
     repIns: q(`INSERT INTO reports (node_id, member_id, timestamp_ms, received_ms, inference_ms, image_width, image_height, objects)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
     repLatest: q(`SELECT r.* FROM reports r JOIN (SELECT member_id, MAX(id) id FROM reports GROUP BY member_id) l ON r.id = l.id`),
+    watchIns: q('INSERT INTO watches (watch_id, thread_id, label, label_es, node_id, created_ts) VALUES (?, ?, ?, ?, ?, ?)'),
+    watchFire: q("UPDATE watches SET state = 'fired', fired_ts = ?, fired_by = ?, confidence = ? WHERE watch_id = ? AND state = 'active'"),
+    watchGet: q('SELECT * FROM watches WHERE watch_id = ?'),
+    watches: q('SELECT * FROM watches ORDER BY created_ts'),
     evIns: q('INSERT INTO events (ts, type, thread_id, payload) VALUES (?, ?, ?, ?)'),
     evCount: q('SELECT COUNT(*) n FROM events'),
   }
@@ -80,6 +88,8 @@ export function openDb(file) {
     logEvent: (e) => s.evIns.run(e.ts, e.type, e.thread_id ?? e.payload?.thread_id ?? null, JSON.stringify(e.payload)),
     eventCount: () => s.evCount.get().n,
     hasThread: (id) => !!s.threadGet.get(id),
+    thread: (id) => { const t = s.threadGet.get(id); return t ? { ...t } : null },
+    createThread: (id, title, ts) => s.threadIns.run(id, title, ts),
     saveMessage(m, ts) {
       s.threadIns.run(m.thread_id, m.text, ts)
       s.msgUpsert.run(m.message_id, m.thread_id, m.author_id, m.text, JSON.stringify(m.mentions), JSON.stringify(m.attachments), JSON.stringify(m.meta), ts)
@@ -113,6 +123,16 @@ export function openDb(file) {
     nodeSeen: (node_id, device, ts, observing) => s.nodeSeen.run(device ?? null, ts, observing ? 1 : 0, node_id),
     heartbeat: (node_id, ts, observing) => s.hbIns.run(node_id, ts, observing ? 1 : 0),
     saveReport: (node_id, r) => s.repIns.run(node_id, r.member_id, r.timestamp_ms, r.received_ms, r.inference_ms, r.image_width, r.image_height, JSON.stringify(r.objects)),
+    addWatch(w) {
+      s.watchIns.run(w.watch_id, w.thread_id, w.label, w.label_es ?? null, w.node_id ?? null, w.created_ts)
+      return { ...s.watchGet.get(w.watch_id) }
+    },
+    /** Marca la vigilancia como disparada; null si ya lo estaba (una alerta por vigilancia). */
+    fireWatch(watch_id, ts, by, confidence) {
+      if (!s.watchFire.run(ts, by, confidence, watch_id).changes) return null
+      return { ...s.watchGet.get(watch_id) }
+    },
+    watches: () => s.watches.all().map((r) => ({ ...r })),
     latestReports: () => s.repLatest.all().map(rowToReport),
   }
 }

@@ -1,6 +1,6 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CoordSource } from './data/coordSource'
-import type { ChatMessage, Member, Thread, ThreadLabel } from './data/protocol'
+import type { ChatMessage, Member, Thread, ThreadLabel, Watch } from './data/protocol'
 import { useCoord, type State } from './data/store'
 
 const source = new CoordSource()
@@ -42,7 +42,16 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar s={s} threads={threads} sel={sel} onSelect={setSel} />
+      <Sidebar
+        s={s}
+        threads={threads}
+        sel={sel}
+        onSelect={setSel}
+        onNewThread={() => {
+          pendingOpen.current = new Set(s.threads.map((t) => t.thread_id))
+          source.createThread()
+        }}
+      />
       <main className="main">
         <header className="topbar">
           <div className="crumbs">
@@ -56,7 +65,7 @@ export default function App() {
             {thread && (
               <>
                 <span className="slash">/</span>
-                <span className="crumb-title">{thread.title}</span>
+                <span className="crumb-title">{titleOf(thread)}</span>
               </>
             )}
             {member && (
@@ -88,6 +97,7 @@ export default function App() {
           )}
         </ErrorBoundary>
       </main>
+      <Toasts s={s} onThread={(id) => setSel({ kind: 'thread', id })} />
     </div>
   )
 }
@@ -118,7 +128,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
 
 /* ───────────── Sidebar ───────────── */
 
-function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; sel: Sel | null; onSelect: (x: Sel) => void }) {
+function Sidebar({ s, threads, sel, onSelect, onNewThread }: { s: State; threads: Thread[]; sel: Sel | null; onSelect: (x: Sel) => void; onNewThread: () => void }) {
   const ms = Object.values(s.members)
   const online = ms.filter((m) => m.status !== 'offline').length
   const is = (k: Sel['kind'], id?: string) => sel?.kind === k && (!id || ('id' in sel && sel.id === id))
@@ -142,18 +152,44 @@ function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; s
       <nav className="nav">
         <div className="nav-title">
           Chats <span className="muted">{threads.length}</span>
+          <button data-testid="new-thread" className="new-thread" disabled={!s.connected} onClick={onNewThread} title="Nuevo hilo">
+            + Nuevo hilo
+          </button>
         </div>
         {threads.map((t) => {
           const typing = (s.typing[t.thread_id] ?? []).length > 0
           return (
             <button key={t.thread_id} className={`nav-item chat ${is('thread', t.thread_id) ? 'active' : ''}`} onClick={() => onSelect({ kind: 'thread', id: t.thread_id })}>
               <span className={`label-dot ${labelClass(t.label)} ${typing ? 'live' : ''}`} />
-              <span className="chat-title">{t.title.replace(/@neuralos\s*/i, '')}</span>
+              <span className="chat-title">{titleOf(t).replace(/@neuralos\s*/i, '')}</span>
+              {Object.values(s.watches).some((w) => w.thread_id === t.thread_id && w.state === 'fired') && (
+                <span className="bell" title="vigilancia disparada">
+                  🔔
+                </span>
+              )}
               <span className="muted small mono">{Math.max(t.messages.length - 1, 0)}</span>
             </button>
           )
         })}
         {!threads.length && <div className="nav-empty muted small">Sin chats todavía</div>}
+      </nav>
+
+      <nav className="nav" data-testid="watches">
+        <div className="nav-title">
+          Vigilancias <span className="muted">{Object.values(s.watches).filter((w) => w.state === 'active').length} activas</span>
+        </div>
+        {Object.values(s.watches)
+          .reverse()
+          .map((w) => (
+            <button key={w.watch_id} className={`nav-item watch ${w.state}`} onClick={() => onSelect({ kind: 'thread', id: w.thread_id })}>
+              <span className={`dot ${w.state === 'fired' ? 'fired' : 'looking'}`} />
+              <span className="chat-title">
+                {w.label} <span className="muted">{w.label_es}</span>
+              </span>
+              <span className="small mono muted">{w.state === 'fired' ? `🔔 ${s.members[w.fired_by ?? '']?.name ?? w.fired_by} ${Math.round((w.confidence ?? 0) * 100)}%` : 'activa'}</span>
+            </button>
+          ))}
+        {!Object.keys(s.watches).length && <div className="nav-empty muted small">"avisame cuando veas una mochila"</div>}
       </nav>
 
       <nav className="nav">
@@ -191,7 +227,7 @@ function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; s
               <span className="zone-cams">
                 {camsForZone(s, z).map((c) => (
                   <button key={c} className={`cam-chip mono ${is('member', c) ? 'active' : ''}`} onClick={() => onSelect({ kind: 'member', id: c })}>
-                    {s.members[c]?.avatar} {c}
+                    {s.members[c]?.avatar} {s.members[c]?.name ?? c}
                   </button>
                 ))}
               </span>
@@ -203,6 +239,8 @@ function Sidebar({ s, threads, sel, onSelect }: { s: State; threads: Thread[]; s
     </aside>
   )
 }
+
+const titleOf = (t: Thread) => t.title || 'Nuevo hilo'
 
 const labelsOf = (r: State['reports'][string]) => [...new Set(r.objects.map((o) => o.label))].slice(0, 3).join(', ')
 
@@ -322,9 +360,7 @@ function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (
     <section className="view">
       <header className="thread-head">
         <div className="col thread-head-inner">
-          <div className="panel-title">
-            <Rich text={t.title} />
-          </div>
+          <TitleEdit t={t} />
           <span data-testid="thread-label">
             <Label l={t.label} />
           </span>
@@ -356,7 +392,7 @@ function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (
           <div ref={end} />
         </div>
       </div>
-      <Composer disabled={!s.connected} placeholder={withBot ? 'Escribile a neuralos (acá no hace falta @)…' : '@neuralos … (mencionalo para que responda)'} onSend={onSend} />
+      <Composer draftKey={t.thread_id} disabled={!s.connected} placeholder={withBot || t.messages.length === 0 ? 'Escribile a neuralos (acá no hace falta @)…' : '@neuralos … (mencionalo para que responda)'} onSend={onSend} />
     </section>
   )
 }
@@ -424,7 +460,7 @@ function Message({ m, s, onMember }: { m: ChatMessage; s: State; onMember: (id: 
     source.react?.(m.message_id, emoji)
   }
   return (
-    <div className="msg">
+    <div className={`msg ${m.meta.to ? 'orch' : ''} ${m.meta.alert ? 'alert' : ''}`} data-testid={m.meta.alert ? 'alert-msg' : m.meta.to ? 'orch-msg' : undefined}>
       <button className="avatar-btn" onClick={() => onMember(m.author_id)} aria-label={`Ver ${a?.name ?? m.author_id}`}>
         <Avatar m={a} />
       </button>
@@ -433,7 +469,16 @@ function Message({ m, s, onMember }: { m: ChatMessage; s: State; onMember: (id: 
           <button className="name-btn strong" onClick={() => onMember(m.author_id)}>
             {a?.name ?? m.author_id}
           </button>
+          {m.meta.to && (
+            <>
+              <span className="muted">→</span>
+              <button className="name-btn" onClick={() => onMember(m.meta.to!)}>
+                {s.members[m.meta.to]?.name ?? m.meta.to}
+              </button>
+            </>
+          )}
           {a && a.kind !== 'human' && <span className="badge subtle">{a.kind === 'bot' ? 'bot' : 'nodo'}</span>}
+          {m.meta.alert && <span className="badge alert">alerta</span>}
           {m.meta.latency_ms != null && <span className="muted small mono">{m.meta.latency_ms} ms</span>}
         </div>
         <div className={`msg-text ${m.meta.pending && m.text === 'pensando…' ? 'pending' : ''} ${m.meta.error ? 'error' : ''}`}>
@@ -516,8 +561,15 @@ function MetricsStrip({ met }: { met: NonNullable<State['metrics'][string]> }) {
   )
 }
 
-function Composer({ placeholder, onSend, disabled }: { placeholder: string; onSend: (t: string) => void; disabled?: boolean }) {
-  const [v, setV] = useState('')
+/** Borradores por hilo: cambiar de hilo no pierde lo que estabas escribiendo. */
+const drafts = new Map<string, string>()
+
+function Composer({ placeholder, onSend, disabled, draftKey = '#escena' }: { placeholder: string; onSend: (t: string) => void; disabled?: boolean; draftKey?: string }) {
+  const [v, setRaw] = useState(() => drafts.get(draftKey) ?? '')
+  const setV = (x: string) => {
+    drafts.set(draftKey, x)
+    setRaw(x)
+  }
   return (
     <form
       data-testid="composer"
@@ -537,5 +589,72 @@ function Composer({ placeholder, onSend, disabled }: { placeholder: string; onSe
         </button>
       </div>
     </form>
+  )
+}
+
+/* ───────────── Alertas en vivo ───────────── */
+
+function Toasts({ s, onThread }: { s: State; onThread: (id: string) => void }) {
+  const [gone, setGone] = useState<Set<string>>(new Set())
+  const live = s.alerts.filter((w) => !gone.has(w.watch_id))
+  useEffect(() => {
+    if (!live.length) return
+    const t = setTimeout(() => setGone((g) => new Set([...g, ...live.map((w) => w.watch_id)])), 12_000)
+    return () => clearTimeout(t)
+  }, [live.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!live.length) return null
+  const close = (w: Watch) => setGone((g) => new Set([...g, w.watch_id]))
+  return (
+    <div className="toasts">
+      {live.map((w) => (
+        <div key={w.watch_id} className="toast" data-testid="toast">
+          <button
+            className="toast-main"
+            onClick={() => {
+              onThread(w.thread_id)
+              close(w)
+            }}
+          >
+            <span className="strong">🔔 Vi {w.label_es ?? w.label}</span>
+            <span className="muted small">
+              {s.members[w.fired_by ?? '']?.name ?? w.fired_by} · {w.label} {Math.round((w.confidence ?? 0) * 100)}%
+            </span>
+          </button>
+          <button className="toast-x" aria-label="Cerrar" onClick={() => close(w)}>
+            ×
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function TitleEdit({ t }: { t: Thread }) {
+  const [edit, setEdit] = useState<string | null>(null)
+  const save = () => {
+    const v = edit?.trim()
+    if (v && v !== t.title) source.renameThread?.(t.thread_id, v)
+    setEdit(null)
+  }
+  if (edit !== null)
+    return (
+      <input
+        data-testid="title-input"
+        className="title-input"
+        autoFocus
+        value={edit}
+        maxLength={80}
+        onChange={(e) => setEdit(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') save()
+          if (e.key === 'Escape') setEdit(null)
+        }}
+      />
+    )
+  return (
+    <button data-testid="thread-title" className="panel-title title-btn" title="Editar título" onClick={() => setEdit(t.title)}>
+      {t.title ? <Rich text={t.title} /> : <span className="muted">Nuevo hilo · escribí y el título será tu primer mensaje</span>} <span className="muted small">✎</span>
+    </button>
   )
 }

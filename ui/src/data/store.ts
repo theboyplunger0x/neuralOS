@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react'
-import type { NodeReport, ChatReaction, SourceEvent as CoordEvent, DataSource, Member, Metrics, PlaceMap, Thread } from './protocol'
+import type { Watch, NodeReport, ChatReaction, SourceEvent as CoordEvent, DataSource, Member, Metrics, PlaceMap, Thread } from './protocol'
 
 export type State = {
   members: Record<string, Member>
@@ -12,9 +12,11 @@ export type State = {
   notices: Record<string, string> // thread_id → aviso local ('*' = global)
   reports: Record<string, NodeReport> // member id → última detección
   connected: boolean
+  watches: Record<string, Watch>
+  alerts: Watch[] // vigilancias disparadas en vivo (toasts; no se repiten tras F5)
 }
 
-const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [], notices: {}, reports: {}, connected: false }
+const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [], notices: {}, reports: {}, connected: false, watches: {}, alerts: [] }
 
 function reduce(s: State, e: CoordEvent): State {
   if (s.seen.includes(e.id)) return s
@@ -27,6 +29,7 @@ function reduce(s: State, e: CoordEvent): State {
         threads: e.payload.threads,
         map: e.payload.map,
         reports: e.payload.reports ?? {},
+        watches: Object.fromEntries((e.payload.watches ?? []).map((w) => [w.watch_id, w])),
         reactions: (e.payload.reactions ?? []).reduce<Record<string, ChatReaction[]>>((acc, r) => {
           acc[r.message_id] = [...(acc[r.message_id] ?? []), r]
           return acc
@@ -70,6 +73,16 @@ function reduce(s: State, e: CoordEvent): State {
       return e.thread_id ? { ...s, metrics: { ...s.metrics, [e.thread_id]: e.payload } } : s
     case 'node.report':
       return { ...s, reports: { ...s.reports, [e.payload.member_id]: e.payload } }
+    case 'thread.update': {
+      const p = e.payload
+      if (!s.threads.some((x) => x.thread_id === p.thread_id)) return { ...s, threads: [...s.threads, { ...p, messages: [] }] }
+      return { ...s, threads: s.threads.map((x) => (x.thread_id === p.thread_id ? { ...x, title: p.title, label: p.label ?? x.label } : x)) }
+    }
+    case 'watch.update': {
+      const w = e.payload
+      const fired = w.state === 'fired' && s.watches[w.watch_id]?.state !== 'fired'
+      return { ...s, watches: { ...s.watches, [w.watch_id]: w }, alerts: fired ? [...s.alerts, w] : s.alerts }
+    }
     case 'ui.notice':
       return {
         ...s,

@@ -178,3 +178,21 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 0 4px; border-radius: 
 .member-status { white-space: nowrap; overflow: hidden; }
 .msg-text.pending { color: var(--fg-3); font-style: italic; animation: pulse 1.2s infinite; }
 .msg-text.error { color: var(--red); }
+
+/* ── orquestación visible / vigilancias (§11) ── */
+.msg.orch .msg-text { font-family: var(--mono); font-size: 13px; color: var(--fg-2); }
+.msg.orch { border-left: 2px solid var(--border); padding-left: 10px; margin-left: -12px; }
+.msg.alert { border-left: 2px solid var(--amber); padding-left: 10px; margin-left: -12px; }
+.badge.alert { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); }
+.bell { font-size: 11px; }
+.nav-item.watch.fired .chat-title { color: var(--fg); }
+.dot.fired { background: var(--amber); }
+.toasts { position: fixed; right: 20px; bottom: 84px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
+.toast { display: flex; align-items: stretch; background: var(--bg-1); border: 1px solid var(--amber); border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.6); min-width: 260px; animation: toast-in .18s ease-out; }
+.toast-main { flex: 1; display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; background: none; border: 0; color: var(--fg); cursor: pointer; font: inherit; }
+.toast-x { background: none; border: 0; border-left: 1px solid var(--border); color: var(--fg-2); padding: 0 12px; cursor: pointer; font-size: 16px; }
+@keyframes toast-in { from { transform: translateY(8px); opacity: 0 } to { transform: none; opacity: 1 } }
+.new-thread { margin-left: auto; background: none; border: 1px solid var(--border-2); color: var(--fg-2); border-radius: 6px; font: 500 11px var(--sans); padding: 1px 7px; cursor: pointer; }
+.new-thread:hover:not(:disabled) { color: var(--fg); border-color: var(--fg-3); }
+.title-btn { background: none; border: 0; color: inherit; text-align: left; cursor: text; padding: 0; font: inherit; }
+.title-input { background: var(--bg-1); border: 1px solid var(--border-2); border-radius: 6px; color: var(--fg); font: 600 15px var(--sans); padding: 4px 8px; min-width: 320px; }
