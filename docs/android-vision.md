@@ -1,4 +1,4 @@
-# Android vision 0.3
+# Android vision 0.4
 
 A minimal vision node with a one-time onboarding: **Name your device → Connect → Download model**. Setup pages use short slide transitions. The daily-use screen is separate and has no step counter. System animation preferences are respected.
 
@@ -6,7 +6,7 @@ A minimal vision node with a one-time onboarding: **Name your device → Connect
 
 Choose a device name, then enter the orchestrator base URL and tap **Connect**. The app only advances after a valid registration response. On the next screen, tap **Download model**. A percentage bar tracks the actual download, and size plus SHA-256 are checked before atomic installation in private storage. The final page opens the device home screen, where Camera is the only enabled capability. Reopening the app goes directly to this screen, loads the verified local model and attempts reconnection without repeating setup. Local detection can be used while the orchestrator is offline. If the model file is missing, the download screen reappears. Device name and orchestrator address can be edited from the device icon.
 
-The camera screen contains the analyzed image, detection labels, a start/stop control and a preview toggle. Hiding the preview does not stop detection or report delivery; it only hides the image on this device. This is not video streaming or background capture. Allow camera access when prompted. Leaving the app stops capture and clears the frame. The screen stays awake while capture runs. No microphone, video recording or image upload is implemented.
+The Camera row on the device home screen has an enable toggle and a separate **View** action. The toggle starts or stops capture and detection without opening the preview. **View** opens the camera interface without changing capture state. Returning home keeps capture and reports running. The preview has its own start/stop control synchronized with the home toggle. Leaving the app stops capture. This is not video streaming or background capture. Allow camera access when prompted. Leaving the app stops capture and clears the frame. The screen stays awake while capture runs. No microphone, video recording or image upload is implemented.
 
 The image is the latest analyzed frame, so its refresh rate depends on inference speed. Boxes correspond to that exact image. The status line shows inference latency, not total camera latency.
 

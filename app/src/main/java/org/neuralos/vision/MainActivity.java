@@ -67,9 +67,9 @@ public final class MainActivity extends ComponentActivity {
     private ModelStore models;
     private ScheduledFuture<?> heartbeat;
     private String nodeId, deviceName;
-    private boolean setupComplete, modelReady, previewVisible = true, connected;
-    private TextView quietState;
-    private Glyph previewToggle;
+    private boolean setupComplete, modelReady, connected, syncingCameraUi, permissionPending;
+    private android.widget.Switch cameraSwitch;
+    private TextView cameraStatus;
     private volatile boolean running, destroyed;
     private volatile int session, operation;
     private boolean resumed;
@@ -93,7 +93,7 @@ public final class MainActivity extends ComponentActivity {
         setContentView(host);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (screen == CAMERA) { stopCamera(); showHome(false); }
+                if (screen == CAMERA) { showHome(false); }
                 else if (screen == SETUP_MODEL) { operation++; if (setupComplete) returnHome(); else showConnect(true); }
                 else if (screen == SETUP_CONNECT) { operation++; if (setupComplete) returnHome(); else showName(true); }
                 else finish();
@@ -101,7 +101,6 @@ public final class MainActivity extends ComponentActivity {
         });
         deviceName = getPreferences(MODE_PRIVATE).getString("device_name", android.os.Build.MODEL);
         setupComplete = getPreferences(MODE_PRIVATE).getBoolean("setup_complete", false);
-        previewVisible = getPreferences(MODE_PRIVATE).getBoolean("preview_visible", true);
         if (setupComplete) { showHome(false); restoreSession(); }
         else showName(false);
     }
@@ -233,14 +232,27 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL); words.setPadding(dp(12), 0, 0, 0);
         words.addView(text("Camera", 18, Color.WHITE));
-        words.addView(text(modelReady ? "Object detection" : "Loading model…", 12, MUTED));
+        cameraStatus = text(running ? "Active" : modelReady ? "Object detection" : "Loading model…", 12, MUTED);
+        words.addView(cameraStatus);
         capability.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView open = text("Open", 13, Color.WHITE);
-        capability.addView(open);
-        capability.setContentDescription("Open camera, object detection");
-        capability.setOnClickListener(v -> {
-            if (modelReady) { showCamera(); requestCamera(); }
+        TextView open = text("View", 13, Color.WHITE);
+        open.setGravity(Gravity.CENTER);
+        open.setContentDescription("View camera");
+        open.setOnClickListener(v -> { if (modelReady) showCamera(); });
+        capability.addView(open, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        cameraSwitch = new android.widget.Switch(this);
+        cameraSwitch.setShowText(false);
+        cameraSwitch.setContentDescription("Camera enabled");
+        cameraSwitch.setEnabled(modelReady);
+        cameraSwitch.setChecked(running);
+        cameraSwitch.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        cameraSwitch.setTrackTintList(new android.content.res.ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}}, new int[]{0xFF888B90, 0xFF3B3E43}));
+        cameraSwitch.setOnCheckedChangeListener((view, checked) -> {
+            if (syncingCameraUi) return;
+            if (checked) requestCamera(); else stopCamera();
         });
+        capability.addView(cameraSwitch, new LinearLayout.LayoutParams(dp(56), dp(48)));
         target.addView(capability, new LinearLayout.LayoutParams(-1, -2));
         spacer(target, 1.5f);
         TextView footer = text("EfficientDet Lite0 · On device", 12, MUTED);
@@ -289,16 +301,6 @@ public final class MainActivity extends ComponentActivity {
             } catch (Exception error) { connectionState(current, false); }
             main.execute(() -> { if (!destroyed && current == operation) startHeartbeat(current); });
         });
-    }
-    private void togglePreview() {
-        previewVisible = !previewVisible;
-        getPreferences(MODE_PRIVATE).edit().putBoolean("preview_visible", previewVisible).apply();
-        vision.clear();
-        vision.setVisibility(previewVisible ? View.VISIBLE : View.INVISIBLE);
-        quietState.setVisibility(previewVisible ? View.GONE : View.VISIBLE);
-        quietState.setText(running ? "Camera is running\nPreview hidden" : "Camera paused");
-        previewToggle.setActive(!previewVisible);
-        previewToggle.setContentDescription(previewVisible ? "Hide preview" : "Show preview");
     }
     private void showConnect(boolean slide) {
         LinearLayout target = newPage(SETUP_CONNECT, slide);
@@ -435,18 +437,13 @@ public final class MainActivity extends ComponentActivity {
         FrameLayout stage = new FrameLayout(this);
         vision = new VisionView(this);
         stage.addView(vision, new FrameLayout.LayoutParams(-1, -1));
-        quietState = text("Camera paused", 18, Color.WHITE);
-        quietState.setGravity(Gravity.CENTER);
-        stage.addView(quietState, new FrameLayout.LayoutParams(-1, -1));
-        quietState.setVisibility(previewVisible ? View.GONE : View.VISIBLE);
-        vision.setVisibility(previewVisible ? View.VISIBLE : View.INVISIBLE);
         LinearLayout top = new LinearLayout(this);
         top.setPadding(dp(16), 0, dp(24), 0);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setBackgroundColor(0xCC101112);
         Glyph back = new Glyph(this, Glyph.BACK);
         back.setContentDescription("Back to device");
-        back.setOnClickListener(v -> { stopCamera(); showHome(false); });
+        back.setOnClickListener(v -> showHome(false));
         top.addView(back, new LinearLayout.LayoutParams(dp(48), dp(60)));
         TextView title = text("Vision", 17, Color.WHITE);
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
@@ -465,23 +462,10 @@ public final class MainActivity extends ComponentActivity {
         shutter.setOnClickListener(v -> { if (running) stopCamera(); else requestCamera(); });
         LinearLayout.LayoutParams shutterSize = new LinearLayout.LayoutParams(dp(76), dp(76));
         shutterSize.topMargin = 0;
-        LinearLayout cameraActions = new LinearLayout(this);
-        cameraActions.setGravity(Gravity.CENTER);
-        View balance = new View(this);
-        LinearLayout.LayoutParams wing = new LinearLayout.LayoutParams(0, dp(52), 1);
-        cameraActions.addView(balance, wing);
-        cameraActions.addView(shutter, shutterSize);
-        LinearLayout previewArea = new LinearLayout(this);
-        previewArea.setGravity(Gravity.CENTER);
-        previewToggle = new Glyph(this, Glyph.EYE);
-        previewToggle.setActive(!previewVisible);
-        previewToggle.setContentDescription(previewVisible ? "Hide preview" : "Show preview");
-        previewToggle.setOnClickListener(v -> togglePreview());
-        previewArea.addView(previewToggle, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        cameraActions.addView(previewArea, new LinearLayout.LayoutParams(0, dp(76), 1));
-        controls.addView(cameraActions, new LinearLayout.LayoutParams(-1, dp(90)));
+        controls.addView(shutter, shutterSize);
         stage.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         target.addView(stage, new LinearLayout.LayoutParams(-1, -1));
+        refreshCameraControls();
     }
     private void startHeartbeat(int current) {
         if (heartbeat != null) heartbeat.cancel(false);
@@ -529,25 +513,28 @@ public final class MainActivity extends ComponentActivity {
         });
     }
     private void requestCamera() {
-        if (screen != CAMERA || detector == null) return;
+        if ((screen != HOME && screen != CAMERA) || !modelReady || detector == null) return;
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            permissionPending = true;
+            refreshCameraControls();
             requestPermissions(new String[]{Manifest.permission.CAMERA}, 10); return;
         }
         startCamera();
     }
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (screen != CAMERA) return;
-        if (code == 10 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && resumed) startCamera();
-        else state.setText("Allow camera access to start");
+        boolean requested = permissionPending;
+        permissionPending = false;
+        if (screen != HOME && screen != CAMERA) return;
+        if (requested && code == 10 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && resumed) startCamera();
+        else { refreshCameraControls(); cameraMessage("Camera permission needed"); }
     }
     private void startCamera() {
         if (running || !resumed) return;
         running = true;
         int current = ++session;
-        state.setText("Opening camera…");
-        shutter.setActive(true); shutter.setContentDescription("Stop camera");
-        quietState.setText("Camera is running\nPreview hidden");
+        refreshCameraControls();
+        cameraMessage("Starting…");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
@@ -560,7 +547,7 @@ public final class MainActivity extends ComponentActivity {
                 lastFrame = 0;
                 analysis.setAnalyzer(inference, image -> analyze(image, current));
                 camera.unbindAll(); camera.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, analysis);
-            } catch (Exception error) { stopCamera(); state.setText("Camera unavailable. Try again."); }
+            } catch (Exception error) { stopCamera(); cameraMessage("Camera unavailable. Try again."); }
         }, main);
     }
     private void analyze(ImageProxy image, int current) {
@@ -583,11 +570,11 @@ public final class MainActivity extends ComponentActivity {
             Bitmap result = frame; frame = null;
             main.execute(() -> {
                 if (!running || current != session || destroyed) { result.recycle(); return; }
-                if (previewVisible) vision.show(result, results); else result.recycle();
-                state.setText(results.size() + (results.size() == 1 ? " object · " : " objects · ") + elapsed + " ms");
+                if (screen == CAMERA && vision != null) vision.show(result, results); else result.recycle();
+                cameraMessage(results.size() + (results.size() == 1 ? " object · " : " objects · ") + elapsed + " ms");
             });
         } catch (Exception | LinkageError error) {
-            main.execute(() -> { if (current == session && running) { stopCamera(); state.setText("Detection failed. Try again."); } });
+            main.execute(() -> { if (current == session && running) { stopCamera(); cameraMessage("Detection failed. Try again."); } });
             android.util.Log.e("NeuralVision", "Inference failed", error);
         } finally { if (frame != null) frame.recycle(); image.close(); }
     }
@@ -614,9 +601,24 @@ public final class MainActivity extends ComponentActivity {
         if (camera != null) camera.unbindAll();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (vision != null) vision.clear();
-        if (screen == CAMERA) {
-            shutter.setActive(false); shutter.setContentDescription("Start camera"); state.setText("Ready");
-            quietState.setText("Camera paused");
+        permissionPending = false;
+        refreshCameraControls();
+    }
+    private void cameraMessage(String message) {
+        if (screen == CAMERA) state.setText(message);
+        else if (screen == HOME && cameraStatus != null) cameraStatus.setText(message);
+    }
+    private void refreshCameraControls() {
+        if (screen == HOME && cameraSwitch != null) {
+            syncingCameraUi = true;
+            cameraSwitch.setChecked(running || permissionPending);
+            cameraSwitch.setEnabled(modelReady);
+            syncingCameraUi = false;
+            cameraStatus.setText(running ? "Active" : modelReady ? "Object detection" : "Loading model…");
+        } else if (screen == CAMERA && shutter != null) {
+            shutter.setActive(running);
+            shutter.setContentDescription(running ? "Stop camera" : "Start camera");
+            if (!running) state.setText("Ready");
         }
     }
     @Override protected void onStart() { super.onStart(); resumed = true; }
