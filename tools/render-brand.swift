@@ -31,28 +31,18 @@ save(1024,1024,root+"/desktop/icon.png") {
 }
 save(1500,500,root+"/brand/neural-banner-1500x500.png") {
  NSColor.black.setFill();NSRect(x:0,y:0,width:1500,height:500).fill()
- let points:[NSPoint] = (0..<55).map { i in
-  let x = CGFloat(70 + (i*137)%730)
-  let y = CGFloat(48 + (i*83)%370)
-  return NSPoint(x:x,y:y)
- }
- for i in points.indices {
-  let near=points.indices.filter { $0 > i && hypot(points[$0].x-points[i].x,points[$0].y-points[i].y)<145 }
-  for j in near.prefix(3) {
-   let p=NSBezierPath();p.move(to:points[i]);p.line(to:points[j]);p.lineWidth=0.7
-   NSColor(white:1,alpha:0.16).setStroke();p.stroke()
-  }
- }
- for (i,p) in points.enumerated() {
-  NSColor(white:1,alpha:i%7==0 ? 0.9 : 0.4).setFill()
-  let r:CGFloat=i%7==0 ? 3.2 : 1.8
-  NSBezierPath(ovalIn:NSRect(x:p.x-r,y:p.y-r,width:r*2,height:r*2)).fill()
- }
  let font=NSFont(name:"HelveticaNeue-Medium",size:94)!
  ("neural" as NSString).draw(at:NSPoint(x:930,y:164),withAttributes:[.font:font,.foregroundColor:NSColor.white,.kern:-4])
  ("many devices. one mind." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
 }
-for file in ["neural-avatar-3000.png","neural-banner-1500x500.png"] {
+save(3000,1000,root+"/brand/neural-banner-3000x1000.png") {
+ NSGraphicsContext.current!.cgContext.scaleBy(x:2,y:2)
+ NSColor.black.setFill();NSRect(x:0,y:0,width:1500,height:500).fill()
+ let font=NSFont(name:"HelveticaNeue-Medium",size:94)!
+ ("neural" as NSString).draw(at:NSPoint(x:930,y:164),withAttributes:[.font:font,.foregroundColor:NSColor.white,.kern:-4])
+ ("many devices. one mind." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
+}
+for file in ["neural-avatar-3000.png","neural-banner-1500x500.png","neural-banner-3000x1000.png"] {
  let target=desktop+"/"+file
  if FileManager.default.fileExists(atPath:target) {try! FileManager.default.removeItem(atPath:target)}
  try! FileManager.default.copyItem(atPath:root+"/brand/"+file,toPath:target)
