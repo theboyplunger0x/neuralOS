@@ -25,3 +25,11 @@ cd server && npm i && npm start     # en este host: tmux new -d -s neuralos-serv
 - WS `/node` del §6: mínimo (`node.hello` → `coord.welcome`, `node.status`).
 
 Prototipo: registro sin pairing. Por Funnel solo hace falta exponer `/v1/*` (y `/ws` si se quiere la UI desde afuera).
+
+## Vigilancias, preguntas y contexto (docs/specs.md §11)
+
+- "avisame cuando veas una mochila" → vigilancia `backpack` (tabla `watches`), mensajes `neuralos → Seeker` / `Seeker → neuralos` en el hilo, alerta (🔔 + toast) cuando `/v1/reports` trae el label con conf ≥ 0.5 en 2 reportes seguidos. Una alerta por vigilancia.
+- "¿qué ves?" / "¿hay alguien?" → neuralos le pregunta a cada nodo, el nodo responde con su último reporte (o avisa si no reportó en 10 s) y neuralos resume con Ollama (fallback determinístico).
+- Intención: `orchestrator.mjs` (Ollama `format: json` + diccionario es→COCO de respaldo). Contexto por hilo: `context.mjs` (últimos 20 mensajes del hilo, sin "pensando…"/errores, + resumen de estado recortado).
+- Hilos: WS `thread.create {title?}` / `thread.rename {thread_id,title}` → `thread.update`. Título vacío = primer mensaje.
+- Tests: `npm test`. `NEURALOS_DB=/ruta.db` para usar otra base (pruebas).

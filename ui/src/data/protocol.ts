@@ -36,7 +36,8 @@ export type ChatMessage = {
   mentions: string[]
   attachments: Attachment[]
   // pending/error/ttft_ms: extensiones de la UI para streaming y errores visibles.
-  meta: { latency_ms?: number; node_task?: string; ttft_ms?: number; pending?: boolean; error?: boolean }
+  // to/watch_id/alert/fallback/report_fresh: orquestación visible (§11).
+  meta: { latency_ms?: number; node_task?: string; ttft_ms?: number; pending?: boolean; error?: boolean; to?: string; watch_id?: string; alert?: boolean; fallback?: boolean; report_fresh?: boolean }
 }
 
 export type ThreadLabel = 'buscando' | 'encontrado' | 'no encontrado'
@@ -82,8 +83,25 @@ export type NodeReport = {
   objects: { label: string; confidence: number; box: number[] }[]
 }
 
-/** ui.snapshot payload. reports/reactions: extensiones opcionales del server. */
-export type Snapshot = { members: Member[]; threads: Thread[]; map: PlaceMap; reports?: Record<string, NodeReport>; reactions?: ChatReaction[] }
+/** thread.update payload: hilo creado ("Nuevo hilo") o renombrado. title '' = sin título aún. */
+export type ThreadMeta = { thread_id: string; title: string; created_ts: number; label?: ThreadLabel }
+
+/** Vigilancia (§11): vive en el coordinador; se dispara una sola vez. */
+export type Watch = {
+  watch_id: string
+  thread_id: string
+  label: string // COCO
+  label_es: string | null
+  node_id: string | null
+  created_ts: number
+  state: 'active' | 'fired'
+  fired_ts: number | null
+  fired_by: string | null // member id (camN)
+  confidence: number | null
+}
+
+/** ui.snapshot payload. reports/reactions/watches: extensiones opcionales del server. */
+export type Snapshot = { members: Member[]; threads: Thread[]; map: PlaceMap; reports?: Record<string, NodeReport>; reactions?: ChatReaction[]; watches?: Watch[] }
 
 /** chat.post payload (ui → coord) */
 export type ChatPost = { thread_id?: string; text: string }
@@ -97,6 +115,8 @@ export type CoordEvent =
   | Envelope<'thread.label', ThreadLabelMsg>
   | Envelope<'metrics', Metrics>
   | Envelope<'node.report', NodeReport>
+  | Envelope<'watch.update', Watch>
+  | Envelope<'thread.update', ThreadMeta>
 
 /** Aviso local de la UI (no es parte del §9). thread_id '*' = estado de conexión con el coordinador. */
 export type UiNotice = Envelope<'ui.notice', { thread_id: string; text: string; online?: boolean }>
@@ -110,6 +130,8 @@ export interface DataSource {
   post(p: ChatPost): void
   /** Alterna una reacción en el coordinador. false = no hay server, que la UI la maneje local. */
   react?(message_id: string, emoji: string): boolean
+  createThread?(title?: string): boolean
+  renameThread?(thread_id: string, title: string): boolean
   readonly coordinatorUrl: string
 }
 

@@ -172,3 +172,18 @@ Los textos de los nodos los arma el coordinador con plantillas a partir de los d
 - 1 celular real aparece como miembro `cam1`, con avatar y batería.
 - Matar la app y reabrirla → sigue siendo `cam1`, sin miembro duplicado.
 - `task.offer` de prueba → el nodo responde `decline` con `seen` y `latency_ms`.
+
+## 11. Vigilancias y orquestación visible
+
+El chat deja de ser usuario → Ollama → respuesta: el coordinador muestra en el hilo lo que hace con los nodos y usa los reportes del APK (`POST /v1/reports`, ~1/s). El APK no cambia; las vigilancias viven en el coordinador.
+
+**Intención.** Cada mensaje al bot pasa por `parseIntent(text)` → `{intent: watch|ask|chat, label?}`: Ollama (`format: json`, timeout 5 s) y un diccionario es→COCO (mochila→backpack, celular→cell phone, persona/alguien→person, taza→cup, botella→bottle, …) como respaldo si Ollama falla, tarda o devuelve una etiqueta que no es COCO. Si el diccionario detecta watch/ask con patrón claro y Ollama dice chat, gana el diccionario.
+
+**Vigilancia** (SQLite `watches`: `watch_id, thread_id, label, label_es, node_id?, created_ts, state active|fired, fired_ts, fired_by, confidence`).
+1. "avisame cuando veas una mochila" → crea la vigilancia y en el hilo aparece: `neuralos → Seeker: vigilá 'backpack'` · `Seeker: ok, vigilando backpack` · `neuralos: Listo, te aviso…`. Los nodos son autores (participantes del hilo); `meta.to` marca el destinatario.
+2. Matching: un reporte con `label` y `confidence ≥ 0.5`, **2 reportes seguidos** del mismo nodo (un reporte sin el label resetea el contador). Al confirmar: `Seeker → neuralos: vi backpack (82%)` y `neuralos: 🔔 Vi una mochila en la cámara del Seeker.` (`meta.alert`). La vigilancia pasa a `fired`: una alerta por vigilancia.
+3. Eventos UI: `watch.update` (payload = la vigilancia) en vivo; `watches` en `ui.snapshot`. La UI muestra toast en vivo y badge 🔔 en el hilo/lista de vigilancias (persistido).
+
+**Pregunta** ("¿qué ves?", "¿hay alguien?"): `neuralos → Seeker: ¿qué ves?` · el nodo responde con su último reporte (objetos + edad); si no reportó en los últimos 10 s lo dice · neuralos resume con Ollama (si falla, resumen determinístico).
+
+Todo pasa por WS y queda persistido (mensajes, vigilancias). Nombre visible del nodo = `name` que manda el APK al registrarse (ej. "Seeker"); el id sigue siendo `camN`.
