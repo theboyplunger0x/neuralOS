@@ -6,7 +6,7 @@ neural connects phones and computers so they can run AI models locally and colla
 
 ## This branch: desktop preview
 
-Branch: `codex/board-desktop`. This version keeps neural's visual identity and
+Branch: `codex/board-desktop`. This branch consolidates the desktop shell and local task-ledger work; it supersedes `codex/desktop-shell`. This version keeps neural's visual identity and
 organizes work around a workspace, conversations, members and a network map.
 The header uses only the logo. Typography and navigation targets are larger,
 with more spacing and stronger secondary-text contrast.
@@ -137,7 +137,7 @@ Task delivery should work without Internet when devices remain connected over a 
 
 ## Next implementation decision
 
-Agree on a small node-registration and task-response contract so the interface and APK can be developed independently. The stack, transport and initial models remain to be selected.
+The registration and reporting contract is implemented. Next, define task delivery, acknowledgement and results for Android workers, then connect that contract to the local task ledger. Coordinator election remains a separate milestone.
 
 ## Desktop application
 

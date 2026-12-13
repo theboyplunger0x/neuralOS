@@ -1,12 +1,12 @@
-# neural Desktop
+# neural desktop
 
 A macOS application around the React interface and the local coordinator. Android stays a separate native APK.
 
 ## Included
 
 - Collapsible sidebar, a clean conversation screen and light/dark themes.
-- Assistant, shared workspace, conversations, device profiles, map coverage and detection reports.
-- Overview derived from registered nodes, and Activity showing the latest report from each device.
+- Shared workspace, conversations, member profiles, map coverage and detection reports.
+- Network overview derived from registered nodes; latest detections live in each device profile.
 - Existing streamed chat responses, attachments, reactions and persistent SQLite data.
 - Connection dialog with the Mac's actual local addresses.
 
@@ -17,16 +17,16 @@ The shell uses Electron with renderer sandboxing, context isolation and Node int
 Install Node 24, then install dependencies in the root, `ui/` and `server/`:
 
 ```sh
-npm ci
+npm ci --legacy-peer-deps
 npm --prefix ui ci
 npm --prefix server ci
 npm run build
 npm run desktop
 ```
 
-The app hosts its interface and the APK proxy on port **18777**, and starts a local coordinator on **127.0.0.1:8797** if one is not already running. **Connect devices** shows the LAN address to enter in the APK. Phones must be on the same Wi-Fi or hotspot. Registration remains a trusted-LAN prototype, without pairing authentication.
+The app hosts its interface and the APK proxy on port **18778**, and starts a local coordinator on **127.0.0.1:8798** if one is not already running. **Connect devices** shows the LAN address to enter in the APK. Phones must be on the same Wi-Fi or hotspot. Registration remains a trusted-LAN prototype, without pairing authentication.
 
-On a new standalone start, coordinator data is stored under `~/Library/Application Support/Neural Desktop/coordinator`. When running from the checkout for the first time, an existing `server/data/neuralos.db` is migrated with SQLite's backup API rather than discarded. If an existing coordinator is reused, its existing storage remains in use. Closing the window on Mac leaves the app running; Quit stops only the server processes the app itself started.
+On a new standalone start, coordinator data is stored under `~/Library/Application Support/Neural Board Desktop/coordinator`. When running from the checkout for the first time, an existing `server/data/neuralos.db` is migrated with SQLite's backup API rather than discarded. If an existing coordinator is reused, its existing storage remains in use. Closing the window on Mac leaves the app running; Quit stops only the server processes the app itself started.
 
 Chat uses a separately installed local Ollama service at `http://127.0.0.1:11434` and model `qwen3.5:2b` by default. Both can be overridden with `OLLAMA_URL` and `OLLAMA_MODEL`. Model weights are not bundled in the desktop application. Initial model downloads require Internet; local inference does not.
 
@@ -36,7 +36,7 @@ Chat uses a separately installed local Ollama service at `http://127.0.0.1:11434
 npm run package:mac
 ```
 
-Output: `output/desktop/Neural-darwin-arm64/Neural.app` (Apple Silicon). This is a local development build, without Developer ID signing or notarization. Windows and Intel Mac packages are not produced by this script.
+Output: `output/desktop/neural preview-darwin-arm64/neural preview.app` (Apple Silicon). This is a local development build, without Developer ID signing or notarization. Windows and Intel Mac packages are not produced by this script.
 
 ## Checks performed
 
@@ -46,11 +46,11 @@ The TypeScript production build, dependency audit and packaged startup were chec
 
 Branch `codex/board-desktop` builds `neural preview.app` with its own bundle ID,
 `Neural Board Desktop` application data, UI port 18778 and coordinator port 8798.
-The previous Neural desktop app and its data remain separate.
+The previous neural desktop app and its data remain separate.
 
 The app uses pinned `@vercel/board` 0.80.0 with `backend-local` behind the existing
 coordinator, not the Vercel hosted backend. Each coordinator request creates a
-Board task, claims it for the Neural profile, stores its answer as a Board reply,
+Board task, claims it for the neural profile, stores its answer as a Board reply,
 and completes or fails the task. SQLite is under the coordinator data directory's
 `board/`. Existing chat history and APK reports retain their original protocol
 and storage; Board is the task ledger, not a replacement for every chat table.
