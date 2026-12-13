@@ -538,7 +538,6 @@ public final class MainActivity extends ComponentActivity {
         int current = ++session;
         refreshCameraControls();
         cameraMessage("Starting…");
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
             if (!running || current != session || destroyed) return;
@@ -602,7 +601,6 @@ public final class MainActivity extends ComponentActivity {
         running = false; session++;
         if (analysis != null) analysis.clearAnalyzer();
         if (camera != null) camera.unbindAll();
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (vision != null) vision.clear();
         permissionPending = false;
         refreshCameraControls();
@@ -625,8 +623,17 @@ public final class MainActivity extends ComponentActivity {
         }
     }
     @Override protected void onResume() { super.onResume(); if (updates != null) updates.onResume(); }
-    @Override protected void onStart() { super.onStart(); resumed = true; }
-    @Override protected void onStop() { resumed = false; if (running) stopCamera(); super.onStop(); }
+    @Override protected void onStart() {
+        super.onStart();
+        resumed = true;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    @Override protected void onStop() {
+        resumed = false;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (running) stopCamera();
+        super.onStop();
+    }
     @Override protected void onDestroy() {
         destroyed = true; operation++;
         if (updates != null) updates.destroy();
