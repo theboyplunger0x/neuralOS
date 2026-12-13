@@ -78,10 +78,10 @@ function persist(e) {
 
 function nodeMember(n) {
   const alive = n.seen && now() - n.seen < OFFLINE_MS
-  // Vivo (heartbeat) pero sin reportes en NO_SIGNAL_MS → 'stale' ("sin señal").
+  // Only an active camera is stale when its reports stop; idle/code nodes remain online.
   const r = reports.get(n.name)
   const lastReport = r?.received_ms ?? 0
-  const stale = alive && now() - Math.max(lastReport, n.registered_at ?? 0) > NO_SIGNAL_MS
+  const stale = alive && n.observing && now() - Math.max(lastReport, n.registered_at ?? 0) > NO_SIGNAL_MS
   return { id: n.name, name: n.device || n.name, avatar: n.avatar, kind: 'node', status: !alive ? 'offline' : stale ? 'stale' : n.observing ? 'looking' : 'online', battery: n.battery ?? null, last_seen: n.seen || 0, last_report: lastReport || null }
 }
 
