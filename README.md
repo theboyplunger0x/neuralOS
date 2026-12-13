@@ -14,7 +14,7 @@ Adding nodes can increase parallel task capacity. It does not automatically comb
 
 ## Current status
 
-The first Android prototype runs a bundled object detector locally, with a minimal camera interface. See [Android vision](docs/android-vision.md) for build instructions and test scope. Networking, workspaces, coordinator election, audio and live streaming are not implemented yet.
+The first Android prototype connects to a local test orchestrator, downloads a verified object detector and runs it locally through a minimal camera interface. See [Android vision](docs/android-vision.md) for build instructions and test scope. A provisional registration and reporting contract is implemented. Workspaces, coordinator election, audio and live streaming are not implemented yet.
 
 The initial deliverable is an Android APK running on the device's existing operating system. A custom bootable OS is a separate research milestone.
 

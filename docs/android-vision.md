@@ -1,16 +1,28 @@
-# Android vision 0.1
+# Android vision 0.2
 
-A standalone Android app that runs object detection locally. No coordinator, networking, audio, recording or upload is implemented in this version. The app has no Internet permission.
+A minimal vision node with three screens: **Connect to orchestrator → Download model → Camera**. Forward navigation uses a short slide; system animation preferences are respected.
 
 ## Use
 
-Install the APK, tap **Open camera**, allow camera access and point the rear camera at a person or common objects. Detections show a label, confidence and bounding box. The status line shows object count and inference latency, not total camera latency.
+Enter the orchestrator base URL and tap **Connect**. The app only advances after a valid registration response. On the next screen, tap **Download model**. A percentage bar tracks the actual download, and size plus SHA-256 are checked before atomic installation in private storage. Reconnection skips download if the verified file already exists.
 
-Tap **Stop camera** to release the camera and clear the displayed frame. Leaving the app also stops capture. The screen stays awake only while capture is running.
+The camera screen contains the analyzed image, detection labels and a single start/stop control. Allow camera access when prompted. Leaving the app stops capture and clears the frame. The screen stays awake while capture runs. No microphone, video recording or image upload is implemented.
 
-The displayed camera image is the latest analyzed frame, rather than a separate full-frame-rate preview. This keeps boxes aligned and means the image refresh rate depends on inference speed. No images are saved.
+The image is the latest analyzed frame, so its refresh rate depends on inference speed. Boxes correspond to that exact image. The status line shows inference latency, not total camera latency.
 
-EfficientDet Lite0 is bundled in the APK, so no model download or Google Play services is required on the phone. It detects its trained object categories; it does not caption arbitrary scenes or recognize emotions.
+EfficientDet Lite0 detects its trained object classes. It does not caption arbitrary scenes or recognize emotions. The first model download requires Internet; subsequent inference is local.
+
+## Temporary connection harness
+
+The APK is the deliverable. `tools/orchestrator.py` is a small test harness, not a finished orchestration product or UI.
+
+```sh
+python3 tools/orchestrator.py
+```
+
+Use `http://10.0.2.2:8787` from the Android emulator (prefilled only on emulator hardware). The server defaults to loopback. For physical devices on a trusted LAN, explicitly bind with `--host 0.0.0.0` and enter the computer's LAN address in the APK.
+
+The harness accepts registration and heartbeats, and prints structured detection reports to the terminal. It keeps at most 200 reports in memory; nothing is written to disk. Registration has no pairing authentication, and HTTP is unencrypted. This is a trusted-network prototype and must not be exposed to the Internet.
 
 ## Build
 
@@ -24,19 +36,27 @@ Installable test artifact: `app/build/outputs/apk/debug/app-debug.apk`. This pro
 
 Native runtime ABIs: `armeabi-v7a`, `arm64-v8a`, `x86_64`. Minimum Android version: 8.0 (API 26). Packaging an ABI is not proof of measured performance on every device.
 
-Run the actual offline model integration test on a connected Android device or emulator:
+With the harness running on port 8787, run the model, download and connection tests on the Android emulator:
 
 ```sh
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-The test loads the bundled model and checks for a dog with valid bounding boxes in the reference image. It does not verify physical camera quality or phone performance.
+Tests check a dog detection using a test-only model fixture, real download verification and initialization, cancellation cleanup, registration, heartbeat and report delivery. They do not verify physical camera quality or phone performance. The fixture model and reference image are only in the test APK.
 
 ## Interface integration
 
 `MainActivity` owns permission handling, camera lifecycle and the inference worker. `VisionView` renders analyzed images with their corresponding detections. Model initialization and inference run off the UI thread; stale camera sessions are discarded.
 
-This app currently has no network contract. A future integration should turn detections into structured reports without changing the local capture and inference lifecycle.
+`CoordinatorClient` implements the provisional HTTP contract below. A future interface can implement this contract without changing the camera pipeline.
+
+| Endpoint | Request | Response |
+| --- | --- | --- |
+| `POST /v1/nodes/register` | `node_id`, `name`, `capabilities: ["object_detection"]` | `node_id`, `session_token`, `orchestrator` |
+| `POST /v1/nodes/heartbeat` | `node_id`, `observing` | `ok: true` |
+| `POST /v1/reports` | `node_id`, `timestamp_ms`, `inference_ms`, image dimensions, `objects` | `ok: true` |
+
+Heartbeat and report requests use `Authorization: Bearer <session_token>`. Each object has `label`, `confidence` and `box: [left, top, right, bottom]` in analyzed-image pixels. Reports are capped at approximately one per second, with no queued backlog. Heartbeats re-register after a failed connection. Camera inference continues locally if the connection drops.
 
 ## Model and fixture provenance
 

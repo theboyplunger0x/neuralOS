@@ -22,7 +22,7 @@ public class DetectorTest {
             .setBaseOptions(BaseOptions.builder().setNumThreads(2).build())
             .setScoreThreshold(.45f).setMaxResults(6).build();
         try (ObjectDetector detector = ObjectDetector.createFromFileAndOptions(
-                InstrumentationRegistry.getInstrumentation().getTargetContext(), "efficientdet-lite0.tflite", options);
+                InstrumentationRegistry.getInstrumentation().getContext(), "efficientdet-lite0.tflite", options);
              InputStream input = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("dogs.jpg")) {
             Bitmap image = BitmapFactory.decodeStream(input);
             assertNotNull(image);

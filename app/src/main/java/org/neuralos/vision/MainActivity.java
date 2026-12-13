@@ -1,6 +1,7 @@
 package org.neuralos.vision;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -13,157 +14,381 @@ import android.util.Size;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageProxy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 import com.google.common.util.concurrent.ListenableFuture;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.tensorflow.lite.support.image.TensorImage;
 import org.tensorflow.lite.task.core.BaseOptions;
 import org.tensorflow.lite.task.vision.detector.Detection;
 import org.tensorflow.lite.task.vision.detector.ObjectDetector;
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Standalone local vision experiment. Frames never leave this process. */
 public final class MainActivity extends ComponentActivity {
+    private static final int BG = 0xFF101112, MUTED = 0xFF85878B;
     private final ExecutorService inference = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService network = Executors.newSingleThreadScheduledExecutor();
     private final java.util.concurrent.Executor main = command -> runOnUiThread(command);
+    private final AtomicBoolean reportPending = new AtomicBoolean();
+    private FrameLayout host;
+    private LinearLayout page;
+    private TextView state, connection;
+    private Button action;
+    private EditText address;
+    private ProgressBar progress;
+    private VisionView vision;
+    private Glyph shutter;
     private ObjectDetector detector;
     private ProcessCameraProvider camera;
     private ImageAnalysis analysis;
-    private VisionView vision;
-    private TextView state;
-    private Button action;
-    private volatile boolean running;
-    private volatile int session;
-    private long lastFrame;
-    private boolean modelReady;
-    private boolean destroyed;
+    private CoordinatorClient coordinator;
+    private ModelStore models;
+    private ScheduledFuture<?> heartbeat;
+    private String nodeId;
+    private volatile boolean running, destroyed;
+    private volatile int session, operation;
+    private boolean resumed;
+    private int screen;
+    private long lastFrame, lastReport;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(16, 16, 16));
-        root.setPadding(dp(24), 0, dp(24), 0);
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(dp(24), insets.getSystemWindowInsetTop(), dp(24), insets.getSystemWindowInsetBottom());
+        models = new ModelStore(this);
+        nodeId = getPreferences(MODE_PRIVATE).getString("node_id", null);
+        if (nodeId == null) {
+            nodeId = UUID.randomUUID().toString();
+            getPreferences(MODE_PRIVATE).edit().putString("node_id", nodeId).apply();
+        }
+        host = new FrameLayout(this);
+        host.setBackgroundColor(BG);
+        host.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(0, insets.getSystemWindowInsetTop(), 0, insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
         });
-        TextView brand = text("neuralOS", 22, Color.WHITE);
-        brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        brand.setPadding(0, dp(22), 0, dp(26));
-        root.addView(brand);
-        vision = new VisionView(this);
-        root.addView(vision, new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView model = text("EfficientDet Lite0 · On device", 12, 0xFF939393);
-        model.setPadding(0, dp(22), 0, dp(10));
-        root.addView(model);
-        state = text("Loading model…", 15, Color.WHITE);
-        state.setMinHeight(dp(48));
-        state.setMaxLines(2);
-        root.addView(state);
-        action = new Button(this);
-        action.setText("Open camera");
-        action.setAllCaps(false);
-        action.setTextSize(15);
-        action.setTextColor(Color.BLACK);
-        action.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.WHITE);
-        background.setCornerRadius(dp(10));
-        action.setBackground(background);
-        action.setEnabled(false);
-        LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(-1, dp(52));
-        button.bottomMargin = dp(24);
-        root.addView(action, button);
-        action.setOnClickListener(v -> {
-            if (running) stopCamera();
-            else if (!modelReady) loadModel();
-            else requestCamera();
+        setContentView(host);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                if (screen == 2) { stopCamera(); showModel(true); }
+                else if (screen == 1) disconnect();
+                else finish();
+            }
         });
-        setContentView(root);
-        loadModel();
+        showConnect(false);
     }
-
-    private void loadModel() {
-        action.setEnabled(false);
-        state.setText("Loading model…");
-        inference.execute(() -> {
+    private LinearLayout newPage(int next, boolean slide) {
+        screen = next;
+        LinearLayout old = page;
+        LinearLayout result = new LinearLayout(this);
+        result.setOrientation(LinearLayout.VERTICAL);
+        result.setPadding(dp(28), 0, dp(28), 0);
+        host.addView(result, new FrameLayout.LayoutParams(-1, -1));
+        page = result;
+        if (old != null) host.removeView(old);
+        if (slide && ValueAnimator.areAnimatorsEnabled()) {
+            result.setAlpha(0); result.setTranslationX(dp(32));
+            result.animate().alpha(1).translationX(0).setDuration(280).setInterpolator(new DecelerateInterpolator()).start();
+        }
+        return result;
+    }
+    private void header(LinearLayout target, boolean back, String detail) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        if (back) {
+            Glyph button = new Glyph(this, Glyph.BACK);
+            button.setContentDescription("Back");
+            button.setOnClickListener(v -> { if (screen == 2) { stopCamera(); showModel(true); } else disconnect(); });
+            bar.addView(button, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        }
+        TextView brand = text("neuralOS", 20, Color.WHITE);
+        brand.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        bar.addView(brand, new LinearLayout.LayoutParams(0, dp(68), 1));
+        TextView tag = text(detail, 11, MUTED);
+        bar.addView(tag);
+        target.addView(bar);
+    }
+    private void spacer(LinearLayout target, float weight) { target.addView(new View(this), new LinearLayout.LayoutParams(1, 0, weight)); }
+    private TextView heading(LinearLayout target, String value) {
+        TextView title = text(value, 36, Color.WHITE);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setLetterSpacing(-.045f);
+        title.setPadding(0, dp(24), 0, dp(26));
+        target.addView(title);
+        return title;
+    }
+    private void steps(LinearLayout target, int step) {
+        LinearLayout track = new LinearLayout(this);
+        for (int i = 0; i < 3; i++) {
+            View segment = new View(this);
+            segment.setBackgroundColor(i <= step ? Color.WHITE : 0xFF303236);
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(2), 1);
+            size.rightMargin = i == 2 ? 0 : dp(6);
+            track.addView(segment, size);
+        }
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, dp(2));
+        size.topMargin = dp(28); size.bottomMargin = dp(32);
+        target.addView(track, size);
+    }
+    private void showConnect(boolean slide) {
+        LinearLayout target = newPage(0, slide);
+        header(target, false, "01 / 03");
+        spacer(target, 1);
+        target.addView(new Glyph(this, Glyph.NETWORK), new LinearLayout.LayoutParams(dp(64), dp(64)));
+        heading(target, "Connect to\norchestrator");
+        address = new EditText(this);
+        address.setSingleLine(true);
+        address.setTextColor(Color.WHITE); address.setHintTextColor(0xFF676A70);
+        address.setTextSize(15);
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        address.setHint("http://192.168.1.10:8787");
+        address.setContentDescription("Orchestrator address");
+        String initialAddress = android.os.Build.HARDWARE.contains("ranchu") || android.os.Build.HARDWARE.contains("goldfish") ? "http://10.0.2.2:8787" : "";
+        address.setText(getPreferences(MODE_PRIVATE).getString("address", initialAddress));
+        address.setPadding(dp(16), 0, dp(16), 0);
+        address.setBackground(surface(0xFF191B1F, 12, 0xFF303236));
+        target.addView(address, new LinearLayout.LayoutParams(-1, dp(56)));
+        state = text("Same network. Your compute.", 13, MUTED);
+        state.setPadding(0, dp(14), 0, 0);
+        target.addView(state);
+        spacer(target, 1.3f);
+        action = button("Connect");
+        action.setOnClickListener(v -> connect());
+        target.addView(action, new LinearLayout.LayoutParams(-1, dp(54)));
+        steps(target, 0);
+    }
+    private void connect() {
+        String endpoint = address.getText().toString().trim();
+        if (endpoint.isEmpty()) { state.setText("Enter the orchestrator address"); return; }
+        action.setEnabled(false); action.setText("Connecting…");
+        state.setText("");
+        int current = ++operation;
+        network.execute(() -> {
             try {
-                ObjectDetector.ObjectDetectorOptions options = ObjectDetector.ObjectDetectorOptions.builder()
-                    .setBaseOptions(BaseOptions.builder().setNumThreads(2).build())
-                    .setScoreThreshold(0.45f).setMaxResults(6).build();
-                detector = ObjectDetector.createFromFileAndOptions(this, "efficientdet-lite0.tflite", options);
+                CoordinatorClient candidate = new CoordinatorClient(endpoint);
+                candidate.connect(nodeId);
+                boolean installed = models.installed();
                 main.execute(() -> {
-                    if (destroyed) return;
-                    modelReady = true;
-                    state.setText("Ready");
-                    action.setText("Open camera");
-                    action.setEnabled(true);
+                    if (destroyed || current != operation) return;
+                    coordinator = candidate;
+                    getPreferences(MODE_PRIVATE).edit().putString("address", endpoint).apply();
+                    ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(), 0);
+                    startHeartbeat(current);
+                    showModel(true);
+                    if (installed) prepareModel(current);
                 });
-            } catch (Exception | LinkageError error) {
+            } catch (Exception error) {
                 main.execute(() -> {
-                    if (destroyed) return;
-                    state.setText("Model unavailable");
-                    action.setText("Retry");
-                    action.setEnabled(true);
+                    if (destroyed || current != operation) return;
+                    state.setText(error instanceof IllegalArgumentException ? "Enter a valid http:// or https:// address" : "Couldn’t connect. Check the address.");
+                    action.setEnabled(true); action.setText("Connect");
                 });
-                android.util.Log.e("NeuralVision", "Model initialization failed", error);
             }
         });
     }
-
+    private void showModel(boolean slide) {
+        LinearLayout target = newPage(1, slide);
+        header(target, true, "02 / 03");
+        spacer(target, 1);
+        target.addView(new Glyph(this, Glyph.CAMERA), new LinearLayout.LayoutParams(dp(64), dp(64)));
+        heading(target, "Add vision.");
+        TextView name = text("EfficientDet Lite0", 19, Color.WHITE);
+        target.addView(name);
+        TextView details = text("4.6 MB · On-device detection", 13, MUTED);
+        details.setPadding(0, dp(8), 0, dp(28));
+        target.addView(details);
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF303236));
+        progress.setVisibility(View.INVISIBLE);
+        target.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
+        state = text("Connected", 13, MUTED);
+        state.setPadding(0, dp(14), 0, 0);
+        target.addView(state);
+        spacer(target, 1.3f);
+        action = button(detector == null ? "Download model" : "Open camera");
+        action.setOnClickListener(v -> {
+            if (detector != null) { showCamera(); requestCamera(); }
+            else downloadModel();
+        });
+        target.addView(action, new LinearLayout.LayoutParams(-1, dp(54)));
+        steps(target, 1);
+    }
+    private void downloadModel() {
+        action.setEnabled(false); action.setText("Downloading…");
+        progress.setVisibility(View.VISIBLE);
+        int current = operation;
+        inference.execute(() -> {
+            try {
+                if (!models.installed()) models.download(percent -> main.execute(() -> {
+                    if (!destroyed && operation == current && screen == 1) {
+                        progress.setProgress(percent, true); state.setText(percent + "%");
+                    }
+                }), () -> destroyed || operation != current);
+                if (!destroyed && current == operation) prepareModelOnWorker(current);
+            } catch (Exception | LinkageError error) { modelFailed(current); }
+        });
+    }
+    private void prepareModel(int current) {
+        if (screen != 1) return;
+        action.setEnabled(false); action.setText("Opening model…");
+        inference.execute(() -> {
+            try { prepareModelOnWorker(current); } catch (Exception | LinkageError error) { modelFailed(current); }
+        });
+    }
+    private void prepareModelOnWorker(int current) throws Exception {
+        if (destroyed || current != operation) return;
+        if (detector == null) {
+            ObjectDetector.ObjectDetectorOptions options = ObjectDetector.ObjectDetectorOptions.builder()
+                .setBaseOptions(BaseOptions.builder().setNumThreads(2).build()).setScoreThreshold(.45f).setMaxResults(6).build();
+            detector = ObjectDetector.createFromFileAndOptions(models.file(), options);
+        }
+        main.execute(() -> {
+            if (destroyed || current != operation || screen != 1) return;
+            showCamera();
+            if (resumed) requestCamera();
+        });
+    }
+    private void modelFailed(int current) {
+        main.execute(() -> {
+            if (destroyed || current != operation || screen != 1) return;
+            state.setText("Download or model unavailable. Try again.");
+            action.setText("Retry"); action.setEnabled(true);
+        });
+    }
+    private void showCamera() {
+        LinearLayout target = newPage(2, true);
+        target.setPadding(0, 0, 0, 0);
+        FrameLayout stage = new FrameLayout(this);
+        vision = new VisionView(this);
+        stage.addView(vision, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout top = new LinearLayout(this);
+        top.setPadding(dp(16), 0, dp(24), 0);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setBackgroundColor(0xCC101112);
+        Glyph back = new Glyph(this, Glyph.BACK);
+        back.setContentDescription("Back to model");
+        back.setOnClickListener(v -> { stopCamera(); showModel(true); });
+        top.addView(back, new LinearLayout.LayoutParams(dp(48), dp(60)));
+        TextView title = text("Vision", 17, Color.WHITE);
+        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        connection = text("Connected", 12, MUTED);
+        top.addView(connection);
+        stage.addView(top, new FrameLayout.LayoutParams(-1, dp(60), Gravity.TOP));
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setGravity(Gravity.CENTER);
+        controls.setPadding(0, dp(16), 0, dp(28));
+        controls.setBackgroundColor(0xDD101112);
+        state = text("Ready", 12, MUTED);
+        controls.addView(state);
+        shutter = new Glyph(this, Glyph.SHUTTER);
+        shutter.setContentDescription("Start camera");
+        shutter.setOnClickListener(v -> { if (running) stopCamera(); else requestCamera(); });
+        LinearLayout.LayoutParams shutterSize = new LinearLayout.LayoutParams(dp(76), dp(76));
+        shutterSize.topMargin = dp(14);
+        controls.addView(shutter, shutterSize);
+        stage.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        target.addView(stage, new LinearLayout.LayoutParams(-1, -1));
+    }
+    private void startHeartbeat(int current) {
+        if (heartbeat != null) heartbeat.cancel(false);
+        heartbeat = network.scheduleWithFixedDelay(() -> {
+            CoordinatorClient client = coordinator;
+            if (client == null || destroyed || current != operation) return;
+            try {
+                client.heartbeat(nodeId, running);
+                connectionState(current, true);
+            } catch (Exception error) {
+                connectionState(current, false);
+                try { client.connect(nodeId); connectionState(current, true); } catch (Exception ignored) { }
+            }
+        }, 3, 5, TimeUnit.SECONDS);
+    }
+    private void connectionState(int current, boolean connected) {
+        main.execute(() -> {
+            if (destroyed || current != operation) return;
+            if (screen == 2 && connection != null) connection.setText(connected ? "Connected" : "Reconnecting…");
+        });
+    }
+    private void publish(List<Detection> detections, long elapsed, Bitmap frame) {
+        if (destroyed || !running || SystemClock.elapsedRealtime() - lastReport < 1000 || !reportPending.compareAndSet(false, true)) return;
+        lastReport = SystemClock.elapsedRealtime();
+        final JSONObject report = new JSONObject();
+        try {
+            JSONArray objects = new JSONArray();
+            for (Detection item : detections) {
+                if (item.getCategories().isEmpty()) continue;
+                org.tensorflow.lite.support.label.Category label = item.getCategories().get(0);
+                android.graphics.RectF box = item.getBoundingBox();
+                objects.put(new JSONObject().put("label", label.getLabel()).put("confidence", label.getScore())
+                    .put("box", new JSONArray().put(box.left).put(box.top).put(box.right).put(box.bottom)));
+            }
+            report.put("timestamp_ms", System.currentTimeMillis()).put("inference_ms", elapsed)
+                .put("image_width", frame.getWidth()).put("image_height", frame.getHeight()).put("objects", objects);
+        } catch (Exception error) { reportPending.set(false); return; }
+        int current = operation;
+        network.execute(() -> {
+            try {
+                if (current == operation && coordinator != null) { coordinator.report(nodeId, report); connectionState(current, true); }
+            } catch (Exception error) { connectionState(current, false); }
+            finally { reportPending.set(false); }
+        });
+    }
     private void requestCamera() {
+        if (screen != 2 || detector == null) return;
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, 10);
-            return;
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, 10); return;
         }
         startCamera();
     }
-
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code == 10 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startCamera();
-        else state.setText("Camera permission needed");
+        if (screen != 2) return;
+        if (code == 10 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && resumed) startCamera();
+        else state.setText("Allow camera access to start");
     }
-
     private void startCamera() {
+        if (running || !resumed) return;
         running = true;
         int current = ++session;
         state.setText("Opening camera…");
-        action.setText("Stop camera");
+        shutter.setActive(true); shutter.setContentDescription("Stop camera");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
             if (!running || current != session || destroyed) return;
             try {
                 camera = future.get();
-                analysis = new ImageAnalysis.Builder()
-                    .setTargetResolution(new Size(640, 480))
+                analysis = new ImageAnalysis.Builder().setTargetResolution(new Size(640, 480))
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
                 lastFrame = 0;
                 analysis.setAnalyzer(inference, image -> analyze(image, current));
-                camera.unbindAll();
-                camera.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, analysis);
-            } catch (Exception error) {
-                stopCamera();
-                state.setText("Camera unavailable. Try again.");
-                android.util.Log.e("NeuralVision", "Camera startup failed", error);
-            }
+                camera.unbindAll(); camera.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, analysis);
+            } catch (Exception error) { stopCamera(); state.setText("Camera unavailable. Try again."); }
         }, main);
     }
-
     private void analyze(ImageProxy image, int current) {
         Bitmap frame = null;
         try {
@@ -173,36 +398,25 @@ public final class MainActivity extends ComponentActivity {
             frame = toBitmap(image);
             int rotation = image.getImageInfo().getRotationDegrees();
             if (rotation != 0) {
-                Matrix matrix = new Matrix();
-                matrix.postRotate(rotation);
+                Matrix matrix = new Matrix(); matrix.postRotate(rotation);
                 Bitmap upright = Bitmap.createBitmap(frame, 0, 0, frame.getWidth(), frame.getHeight(), matrix, false);
-                if (upright != frame) frame.recycle();
-                frame = upright;
+                if (upright != frame) frame.recycle(); frame = upright;
             }
             long start = SystemClock.elapsedRealtime();
-            List<Detection> detections = detector.detect(TensorImage.fromBitmap(frame));
+            List<Detection> results = detector.detect(TensorImage.fromBitmap(frame));
             long elapsed = SystemClock.elapsedRealtime() - start;
-            Bitmap result = frame;
-            frame = null;
+            publish(results, elapsed, frame);
+            Bitmap result = frame; frame = null;
             main.execute(() -> {
                 if (!running || current != session || destroyed) { result.recycle(); return; }
-                vision.show(result, detections);
-                state.setText(detections.isEmpty() ? "No objects · " + elapsed + " ms" :
-                    String.format(Locale.US, "%d %s · %d ms", detections.size(), detections.size() == 1 ? "object" : "objects", elapsed));
+                vision.show(result, results);
+                state.setText(results.size() + (results.size() == 1 ? " object · " : " objects · ") + elapsed + " ms");
             });
         } catch (Exception | LinkageError error) {
+            main.execute(() -> { if (current == session && running) { stopCamera(); state.setText("Detection failed. Try again."); } });
             android.util.Log.e("NeuralVision", "Inference failed", error);
-            main.execute(() -> {
-                if (current != session || !running) return;
-                stopCamera();
-                state.setText("Detection failed. Try again.");
-            });
-        } finally {
-            if (frame != null) frame.recycle();
-            image.close();
-        }
+        } finally { if (frame != null) frame.recycle(); image.close(); }
     }
-
     private static Bitmap toBitmap(ImageProxy image) {
         ImageProxy.PlaneProxy plane = image.getPlanes()[0];
         ByteBuffer bytes = plane.getBuffer();
@@ -221,32 +435,46 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void stopCamera() {
-        running = false;
-        session++;
+        running = false; session++;
         if (analysis != null) analysis.clearAnalyzer();
         if (camera != null) camera.unbindAll();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        vision.clear();
-        action.setText("Open camera");
-        state.setText(modelReady ? "Ready" : "Model unavailable");
+        if (vision != null) vision.clear();
+        if (screen == 2) {
+            shutter.setActive(false); shutter.setContentDescription("Start camera"); state.setText("Ready");
+        }
     }
-    @Override protected void onStop() {
-        if (running) stopCamera();
-        super.onStop();
+    private void disconnect() {
+        operation++;
+        if (heartbeat != null) heartbeat.cancel(false);
+        stopCamera(); coordinator = null;
+        showConnect(true);
     }
+    @Override protected void onStart() { super.onStart(); resumed = true; }
+    @Override protected void onStop() { resumed = false; if (running) stopCamera(); super.onStop(); }
     @Override protected void onDestroy() {
-        destroyed = true;
+        destroyed = true; operation++;
         if (running) stopCamera();
+        if (heartbeat != null) heartbeat.cancel(false);
+        network.shutdownNow();
         inference.execute(() -> { if (detector != null) detector.close(); });
         inference.shutdown();
-        vision.clear();
         super.onDestroy();
     }
     private TextView text(String value, int size, int color) {
         TextView view = new TextView(this);
-        view.setText(value); view.setTextSize(size); view.setTextColor(color);
-        view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setText(value); view.setTextSize(size); view.setTextColor(color); view.setGravity(Gravity.CENTER_VERTICAL);
         return view;
+    }
+    private Button button(String label) {
+        Button button = new Button(this);
+        button.setAllCaps(false); button.setText(label); button.setTextSize(15);
+        button.setTextColor(BG); button.setBackground(surface(Color.WHITE, 14, Color.WHITE));
+        button.setStateListAnimator(null);
+        return button;
+    }
+    private GradientDrawable surface(int color, int radius, int border) {
+        GradientDrawable result = new GradientDrawable(); result.setColor(color); result.setCornerRadius(dp(radius)); result.setStroke(dp(1), border); return result;
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }
