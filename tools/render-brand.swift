@@ -33,14 +33,14 @@ save(1500,500,root+"/brand/neural-banner-1500x500.png") {
  NSColor.black.setFill();NSRect(x:0,y:0,width:1500,height:500).fill()
  let font=NSFont(name:"HelveticaNeue-Medium",size:94)!
  ("neural" as NSString).draw(at:NSPoint(x:930,y:164),withAttributes:[.font:font,.foregroundColor:NSColor.white,.kern:-4])
- ("many devices. one mind." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
+ ("the power of the swarm in your hands." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
 }
 save(3000,1000,root+"/brand/neural-banner-3000x1000.png") {
  NSGraphicsContext.current!.cgContext.scaleBy(x:2,y:2)
  NSColor.black.setFill();NSRect(x:0,y:0,width:1500,height:500).fill()
  let font=NSFont(name:"HelveticaNeue-Medium",size:94)!
  ("neural" as NSString).draw(at:NSPoint(x:930,y:164),withAttributes:[.font:font,.foregroundColor:NSColor.white,.kern:-4])
- ("many devices. one mind." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
+ ("the power of the swarm in your hands." as NSString).draw(at:NSPoint(x:935,y:286),withAttributes:[.font:NSFont(name:"HelveticaNeue",size:19)!, .foregroundColor:NSColor(white:1,alpha:0.66)])
 }
 for file in ["neural-avatar-3000.png","neural-banner-1500x500.png","neural-banner-3000x1000.png"] {
  let target=desktop+"/"+file
