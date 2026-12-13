@@ -11,22 +11,12 @@ export type State = {
   seen: string[] // dedupe de envelope.id (§5)
   notices: Record<string, string> // thread_id → aviso local ('*' = global)
   reports: Record<string, NodeReport> // member id → última detección
+  connected: boolean
 }
 
-const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [], notices: {}, reports: {} }
+const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [], notices: {}, reports: {}, connected: false }
 
-/** Acciones solo de la UI (el §9 no define reacciones ui → coord). */
-export type LocalAction = { type: 'local.reaction.toggle'; message_id: string; emoji: string; author_id: string }
-
-function reduce(s: State, e: CoordEvent | LocalAction): State {
-  if (e.type === 'local.reaction.toggle') {
-    const cur = s.reactions[e.message_id] ?? []
-    const mine = cur.some((r) => r.emoji === e.emoji && r.author_id === e.author_id)
-    const next = mine
-      ? cur.filter((r) => !(r.emoji === e.emoji && r.author_id === e.author_id))
-      : [...cur, { message_id: e.message_id, emoji: e.emoji, author_id: e.author_id }]
-    return { ...s, reactions: { ...s.reactions, [e.message_id]: next } }
-  }
+function reduce(s: State, e: CoordEvent): State {
   if (s.seen.includes(e.id)) return s
   s = { ...s, seen: [...s.seen.slice(-499), e.id] }
   switch (e.type) {
@@ -66,7 +56,9 @@ function reduce(s: State, e: CoordEvent | LocalAction): State {
     case 'chat.reaction': {
       const r = e.payload
       const cur = s.reactions[r.message_id] ?? []
-      if (cur.some((x) => x.emoji === r.emoji && x.author_id === r.author_id)) return s
+      const same = (x: ChatReaction) => x.emoji === r.emoji && x.author_id === r.author_id
+      if (r.removed) return { ...s, reactions: { ...s.reactions, [r.message_id]: cur.filter((x) => !same(x)) } }
+      if (cur.some(same)) return s
       return { ...s, reactions: { ...s.reactions, [r.message_id]: [...cur, r] } }
     }
     case 'thread.label':
@@ -79,7 +71,11 @@ function reduce(s: State, e: CoordEvent | LocalAction): State {
     case 'node.report':
       return { ...s, reports: { ...s.reports, [e.payload.member_id]: e.payload } }
     case 'ui.notice':
-      return { ...s, notices: { ...s.notices, [e.payload.thread_id]: e.payload.text } }
+      return {
+        ...s,
+        connected: e.payload.thread_id === '*' && e.payload.online !== undefined ? e.payload.online : s.connected,
+        notices: { ...s.notices, [e.payload.thread_id]: e.payload.text },
+      }
     default:
       return s
   }
@@ -88,5 +84,5 @@ function reduce(s: State, e: CoordEvent | LocalAction): State {
 export function useCoord(src: DataSource) {
   const [state, dispatch] = useReducer(reduce, initial)
   useEffect(() => src.connect(dispatch), [src])
-  return [state, dispatch] as const
+  return state
 }

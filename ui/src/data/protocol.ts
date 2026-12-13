@@ -44,7 +44,7 @@ export type ThreadLabel = 'buscando' | 'encontrado' | 'no encontrado'
 /** chat.typing payload */
 export type ChatTyping = { thread_id: string; author_id: string; on: boolean }
 /** chat.reaction payload */
-export type ChatReaction = { message_id: string; emoji: string; author_id: string }
+export type ChatReaction = { message_id: string; emoji: string; author_id: string; removed?: boolean } // removed: extensión (toggle)
 /** thread.label payload */
 export type ThreadLabelMsg = { thread_id: string; label: ThreadLabel }
 /** metrics payload */
@@ -98,17 +98,18 @@ export type CoordEvent =
   | Envelope<'metrics', Metrics>
   | Envelope<'node.report', NodeReport>
 
-/** Aviso local de la UI (no es parte del §9): p. ej. "modelo local offline, usando demo". */
-export type UiNotice = Envelope<'ui.notice', { thread_id: string; text: string }>
+/** Aviso local de la UI (no es parte del §9). thread_id '*' = estado de conexión con el coordinador. */
+export type UiNotice = Envelope<'ui.notice', { thread_id: string; text: string; online?: boolean }>
 export type SourceEvent = CoordEvent | UiNotice
 
 /**
- * Fuente de datos de la UI. Hoy: MockSource. Mañana: WsSource contra ws://<mac>:8787/ui
- * (abrir socket, JSON.parse de cada frame → onEvent, post → send(chat.post)).
+ * Fuente de datos de la UI: CoordSource (WebSocket al coordinador por el proxy /ws).
  */
 export interface DataSource {
   connect(onEvent: (e: SourceEvent) => void): () => void
   post(p: ChatPost): void
+  /** Alterna una reacción en el coordinador. false = no hay server, que la UI la maneje local. */
+  react?(message_id: string, emoji: string): boolean
   readonly coordinatorUrl: string
 }
 

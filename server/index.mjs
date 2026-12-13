@@ -1,26 +1,25 @@
 // neuralOS coordinador mínimo (docs/specs.md): HTTP del APK (/v1/*), WS /ui (y /ws), WS /node,
-// log JSONL append-only con replay, y proxy de chat a Ollama con streaming.
+// persistencia SQLite (server/data/neuralos.db) y proxy de chat a Ollama con streaming.
 import { createServer } from 'node:http'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
+import { openDb } from './db.mjs'
 
-const HOST = process.env.HOST || '0.0.0.0'
-// 8787 (spec) está tomado en este host por un contenedor Docker ajeno; los celus entran por el proxy de :5173.
-const PORT = Number(process.env.PORT || 8788)
+const HOST = process.env.HOST || '127.0.0.1'
+// 8787 (spec) es de otro proyecto en este host (longtail): neuralOS usa 8797. Público vía Tailscale Funnel → 8797.
+const PORT = Number(process.env.PORT || 8797)
 const OLLAMA_URL = (process.env.OLLAMA_URL || 'http://100.116.98.70:11434').replace(/\/+$/, '')
 const MODEL = process.env.OLLAMA_MODEL || 'qwen3.5:2b'
 if (/qwen3\.5:4b/.test(MODEL)) throw new Error('qwen3.5:4b no: la Mac no lo banca. Usá qwen3.5:2b.')
 const OFFLINE_MS = 15_000 // heartbeat del APK cada 5 s
 const DATA = join(dirname(fileURLToPath(import.meta.url)), 'data')
-const LOG = join(DATA, 'events.jsonl')
-const NODES = join(DATA, 'nodes.json')
-mkdirSync(DATA, { recursive: true })
+const db = openDb(join(DATA, 'neuralos.db'))
 
 const AVATARS = ['🔵', '🟣', '🟢', '🟠', '🟡', '🔴', '⚪', '🟤']
-const MAP = {
+/** Calibración del lugar (§7). Al UI solo se manda lo de cámaras registradas: vacío hasta que se registre un celu. */
+const MAP_CONFIG = {
   zones: { A: 'puerta', B: 'mesa izquierda', C: 'escenario', D: 'mesa derecha' },
   cameras: {
     cam1: { pos: [0.1, 0.9], sees: [{ zone: 'A', x: [0.0, 0.5] }, { zone: 'B', x: [0.5, 1.0] }] },
@@ -35,47 +34,22 @@ const now = () => Date.now()
 const uid = (p) => `${p}_${randomUUID().slice(0, 12)}`
 const env = (type, payload, extra = {}) => ({ v: 1, type, id: uid('msg'), ts: now(), from: 'coord', ...extra, payload })
 
-/** node_id → { name, avatar, slot, device, token, seen, observing, battery } (token/seen no se persisten) */
-const nodes = new Map()
-if (existsSync(NODES)) for (const [id, n] of Object.entries(JSON.parse(readFileSync(NODES, 'utf8')))) nodes.set(id, { ...n, token: null, seen: 0, observing: false })
-const saveNodes = () =>
-  writeFileSync(NODES, JSON.stringify(Object.fromEntries([...nodes].map(([id, n]) => [id, { name: n.name, avatar: n.avatar, slot: n.slot, device: n.device }])), null, 2))
-
-const threads = new Map() // thread_id → { thread_id, title, label, created_ts, messages[] }
-const reports = new Map() // member name → último reporte
-const reactions = [] // chat.reaction payloads
-
-function applyPersisted(e) {
-  if (e.type === 'chat.message') {
-    const m = e.payload
-    let t = threads.get(m.thread_id)
-    if (!t) threads.set(m.thread_id, (t = { thread_id: m.thread_id, title: m.text, created_ts: e.ts, messages: [] }))
-    const i = t.messages.findIndex((x) => x.message_id === m.message_id)
-    if (i >= 0) t.messages[i] = m
-    else t.messages.push(m)
-  } else if (e.type === 'thread.label') {
-    const t = threads.get(e.payload.thread_id)
-    if (t) t.label = e.payload.label
-  } else if (e.type === 'chat.reaction') reactions.push(e.payload)
+/** node_id → { name, avatar, slot, device, token, seen, observing, battery }. token/seen/battery solo en memoria:
+ * tras reiniciar el server el heartbeat da 401 y el APK se vuelve a registrar (mismo node_id → mismo camN). */
+const nodes = new Map(db.nodes().map((r) => [r.node_id, { name: r.name, avatar: r.avatar, slot: r.slot, device: r.device, token: null, seen: 0, observing: false }]))
+// Hilo por defecto para hablar con neuralos sin @ (se crea una sola vez).
+if (!db.hasThread('th_general')) {
+  const ts = Date.now()
+  db.saveMessage({ message_id: 'm_general_0', thread_id: 'th_general', author_id: 'neuralos', text: 'Hola, soy neuralos. Preguntame qué ven las cámaras (acá no hace falta @).', mentions: [], attachments: [], meta: {} }, ts)
+  db.setTitle('th_general', 'General')
 }
+const reports = new Map(db.latestReports().map((r) => [r.member_id, r])) // member → último reporte (cache del prompt)
 
-// Replay del log
-let replayed = 0
-if (existsSync(LOG)) {
-  for (const line of readFileSync(LOG, 'utf8').split('\n')) {
-    if (!line.trim()) continue
-    try {
-      applyPersisted(JSON.parse(line))
-      replayed++
-    } catch {
-      /* línea corrupta (corte a mitad de escritura): se ignora */
-    }
-  }
-}
-
-const persist = (e) => {
-  appendFileSync(LOG, JSON.stringify(e) + '\n')
-  applyPersisted(e)
+/** Guarda en la DB y en el log de eventos. */
+function persist(e) {
+  if (e.type === 'chat.message') db.saveMessage(e.payload, e.ts)
+  else if (e.type === 'thread.label') db.setLabel(e.payload.thread_id, e.payload.label)
+  db.logEvent(e)
 }
 
 /* ───────── miembros ───────── */
@@ -90,13 +64,8 @@ function nodeMember(n) {
 
 function members() {
   const out = [{ ...HUMAN, last_seen: now() }, { ...BOT, last_seen: now() }]
-  const byName = new Map([...nodes.values()].map((n) => [n.name, n]))
-  // cam1..cam3 del mapa siempre aparecen (offline hasta que un celu tome el slot).
-  const names = [...new Set([...Object.keys(MAP.cameras), ...byName.keys()])].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-  for (const name of names) {
-    const n = byName.get(name)
-    out.push(n ? nodeMember(n) : { id: name, name, avatar: AVATARS[(Number(name.replace(/\D/g, '')) || 1) - 1] ?? '⚪', kind: 'node', status: 'offline', battery: null, last_seen: 0 })
-  }
+  // Solo celus registrados (sin placeholders).
+  for (const n of [...nodes.values()].sort((a, b) => a.slot - b.slot)) out.push(nodeMember(n))
   return out
 }
 
@@ -104,14 +73,17 @@ function registerNode(node_id, device) {
   let n = nodes.get(node_id)
   if (!n) {
     if (nodes.size >= 32) return null
-    const slot = nodes.size + 1
+    const slot = Math.max(0, ...[...nodes.values()].map((x) => x.slot)) + 1
     n = { name: `cam${slot}`, avatar: AVATARS[(slot - 1) % AVATARS.length], slot, device, token: null, seen: 0, observing: false }
     nodes.set(node_id, n)
+    db.insertNode({ node_id, name: n.name, avatar: n.avatar, slot, device, registered_ts: now() })
+    setImmediate(() => broadcast(snapshot())) // el mapa cambia: snapshot completo
   }
   n.device = device
   n.token = randomBytes(32).toString('base64url')
   n.seen = now()
-  saveNodes()
+  db.nodeSeen(node_id, device, n.seen, false)
+  db.logEvent(env('node.register', { node_id, name: n.name, device }))
   broadcast(env('member.update', nodeMember(n)))
   console.log(`[node] ${n.name} ← ${device} (${node_id})`)
   return n
@@ -136,8 +108,15 @@ function broadcast(e) {
   for (const ws of uiClients) if (ws.readyState === 1) ws.send(s)
 }
 
+function placeMap() {
+  const names = new Set([...nodes.values()].map((n) => n.name))
+  const cameras = Object.fromEntries(Object.entries(MAP_CONFIG.cameras).filter(([c]) => names.has(c)))
+  const zones = Object.fromEntries(Object.entries(MAP_CONFIG.zones).filter(([z]) => Object.values(cameras).some((c) => c.sees.some((x) => x.zone === z))))
+  return { zones, cameras }
+}
+
 function snapshot() {
-  return env('ui.snapshot', { members: members(), threads: [...threads.values()], map: MAP, reports: Object.fromEntries(reports), reactions })
+  return env('ui.snapshot', { members: members(), threads: db.threads(), map: placeMap(), reports: Object.fromEntries(reports), reactions: db.reactions() })
 }
 
 function onUiMessage(raw) {
@@ -147,18 +126,28 @@ function onUiMessage(raw) {
   } catch {
     return
   }
+  if (e?.type === 'chat.react') return onReact(e.payload)
   if (e?.type !== 'chat.post' || typeof e.payload?.text !== 'string') return
   const text = e.payload.text.trim().slice(0, 4000)
   if (!text) return
-  const existing = e.payload.thread_id && threads.get(e.payload.thread_id)
-  const thread_id = existing ? existing.thread_id : uid('th')
+  const prev = typeof e.payload.thread_id === 'string' && db.hasThread(e.payload.thread_id) ? db.messages(e.payload.thread_id) : null
+  const thread_id = prev ? e.payload.thread_id : uid('th')
   const m = { message_id: uid('m'), thread_id, author_id: 'fior', text, mentions: mentions(text), attachments: [], meta: {} }
   const ev = env('chat.message', m, { from: 'ui', thread_id })
   persist(ev)
   broadcast(ev)
   // En el canal hace falta @neuralos; dentro de un hilo con neuralos, responde siempre.
-  const withBot = existing && existing.messages.some((x) => x.author_id === 'neuralos' || x.mentions.includes('neuralos'))
+  const withBot = prev && prev.some((x) => x.author_id === 'neuralos' || x.mentions.includes('neuralos'))
   if (/@neuralos\b/i.test(text) || withBot) void reply(thread_id)
+}
+
+/** ui → coord `chat.react` { message_id, emoji }: alterna la reacción de Fior y la persiste. */
+function onReact(p) {
+  if (typeof p?.message_id !== 'string' || typeof p?.emoji !== 'string' || p.emoji.length > 16 || !db.messageExists(p.message_id)) return
+  const on = db.toggleReaction(p.message_id, p.emoji, 'fior', now())
+  const ev = env('chat.reaction', { message_id: p.message_id, emoji: p.emoji, author_id: 'fior', ...(on ? {} : { removed: true }) })
+  db.logEvent(ev)
+  broadcast(ev)
 }
 
 const mentions = (t) => [...t.matchAll(/@(\w+)/g)].map((x) => x[1])
@@ -172,10 +161,10 @@ function systemPrompt() {
       const r = reports.get(m.name)
       const fresh = r && now() - r.received_ms < 30_000
       const seen = fresh ? [...new Set(r.objects.map((o) => o.label))].slice(0, 6).join(', ') || 'nada' : 'sin datos'
-      const zones = (MAP.cameras[m.name]?.sees ?? []).map((s) => MAP.zones[s.zone]).join(' y ')
+      const zones = (MAP_CONFIG.cameras[m.name]?.sees ?? []).map((s) => MAP_CONFIG.zones[s.zone]).join(' y ')
       return `${m.name}: ${m.status}${zones ? `, cubre ${zones}` : ''}, ve: ${seen}`
     })
-    .join('\n')
+    .join('\n') || '(ningún celular registrado todavía)'
   return `Sos neuralos, el bot de neuralOS: celulares viejos como cámaras en una red local sin internet.
 Respondé en español rioplatense (voseo), en 1 o 2 oraciones. Usá solo estos datos; si no sabés, decilo.
 Cámaras:
@@ -183,10 +172,9 @@ ${cams}`
 }
 
 async function reply(thread_id) {
-  const t = threads.get(thread_id)
   const msg = { message_id: uid('m'), thread_id, author_id: 'neuralos', text: 'pensando…', mentions: [], attachments: [], meta: { pending: true } }
   broadcast(env('chat.message', msg, { thread_id }))
-  const history = t.messages.slice(-8).map((m) =>
+  const history = db.messages(thread_id).slice(-8).map((m) =>
     m.author_id === 'neuralos' ? { role: 'assistant', content: m.text } : { role: 'user', content: m.text },
   )
   const t0 = now()
@@ -300,6 +288,8 @@ const server = createServer((req, res) => {
       n.seen = now()
       if (path === '/v1/nodes/heartbeat') {
         n.observing = body.observing === true
+        db.heartbeat(node_id, n.seen, n.observing)
+        db.nodeSeen(node_id, null, n.seen, n.observing)
         return send(res, 200, { ok: true })
       }
       if (path === '/v1/reports') {
@@ -318,6 +308,7 @@ const server = createServer((req, res) => {
             .map((o) => ({ label: o.label.slice(0, 64), confidence: Number(o.confidence) || 0, box: Array.isArray(o.box) ? o.box.slice(0, 4).map(Number) : [] })),
         }
         reports.set(n.name, r)
+        db.saveReport(node_id, r)
         broadcast(env('node.report', r, { from: `node:${node_id}` }))
         return send(res, 200, { ok: true })
       }
@@ -378,7 +369,7 @@ wssNode.on('connection', (ws) => {
 })
 
 server.listen(PORT, HOST, () => {
-  console.log(`neuralOS coord en http://${HOST}:${PORT} · ${threads.size} hilos (${replayed} eventos del log) · ${nodes.size} nodos · ${MODEL} @ ${OLLAMA_URL}`)
+  console.log(`neuralOS coord en http://${HOST}:${PORT} · ${db.threads().length} hilos · ${db.eventCount()} eventos · ${nodes.size} nodos · ${MODEL} @ ${OLLAMA_URL}`)
   console.log('Prototipo de red confiable: registro sin pairing, HTTP sin cifrar. No exponer a internet.')
   void warmup()
 })
