@@ -36,7 +36,8 @@ export function stateSummary({ nodes = [], reports = {}, watches = [], thread_id
       const objs = [...r.objects].sort((a, b) => b.confidence - a.confidence).slice(0, 4).map((o) => `${o.label} ${Math.round(o.confidence * 100)}%`)
       seen = `${objs.join(', ') || 'nada'} (hace ${age} s${age > 10 ? ', viejo' : ''})`
     }
-    lines.push(`- ${n.name} [${n.status}]${zones[n.id] ? ` cubre ${zones[n.id]}` : ''}: ve ${seen}`)
+    const st = n.status === 'stale' ? 'SIN SEÑAL' : n.status
+    lines.push(`- cámara ${n.name} [${st}]${zones[n.id] ? ` cubre ${zones[n.id]}` : ''}: ${r && n.status !== 'stale' ? 've ' : 'último reporte: '}${seen}`)
   }
   const ws = watches.filter((w) => w.thread_id === thread_id)
   if (ws.length) {
@@ -44,4 +45,15 @@ export function stateSummary({ nodes = [], reports = {}, watches = [], thread_id
     for (const w of ws.slice(-5)) lines.push(`- ${w.label}: ${w.state === 'fired' ? `disparada por ${nodes.find((n) => n.id === w.fired_by)?.name ?? w.fired_by} (${Math.round((w.confidence ?? 0) * 100)}%)` : 'activa'}`)
   }
   return clip(lines.join('\n'), MAX_STATE_CHARS)
+}
+
+/** System prompt de neuralOS: coordinador, nunca un nodo; lo que ven las cámaras sale solo de los reportes. */
+export function coordinatorPrompt(nodeNames, state) {
+  const cams = nodeNames.length ? nodeNames.join(', ') : 'ninguna'
+  return `Sos neuralOS, el coordinador de una red local de celulares viejos usados como cámaras (sin internet).
+Las cámaras (${cams}) son nodos aparte: vos NO sos una cámara. Nunca digas "soy ${nodeNames[0] ?? 'una cámara'}" ni hables en primera persona como si vieras algo.
+Lo que ven las cámaras sale SOLO de los reportes de abajo. Si una cámara está SIN SEÑAL u offline, o no hay reporte, decí que no sabés; no inventes objetos.
+Respondé en español rioplatense (voseo), en 1 o 2 oraciones, usando el historial de esta conversación.
+Estado ahora:
+${state}`
 }

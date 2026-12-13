@@ -12,7 +12,8 @@ export type Envelope<T extends string = string, P = unknown> = {
 }
 
 export type MemberKind = 'human' | 'bot' | 'node'
-export type MemberStatus = 'online' | 'looking' | 'offline'
+// stale: heartbeat vivo pero sin reportes en 10 s ("sin señal").
+export type MemberStatus = 'online' | 'looking' | 'offline' | 'stale'
 
 /** member.update payload */
 export type Member = {
@@ -23,6 +24,7 @@ export type Member = {
   status: MemberStatus
   battery: number | null // 0..1
   last_seen: number
+  last_report?: number | null
 }
 
 export type Attachment = { kind: 'image'; b64: string; caption: string }

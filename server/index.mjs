@@ -6,8 +6,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { openDb } from './db.mjs'
-import { buildHistory, stateSummary } from './context.mjs'
-import { INTENT_PROMPT, WatchMatcher, describeReport, labelEs, parseIntent } from './orchestrator.mjs'
+import { buildHistory, coordinatorPrompt, stateSummary } from './context.mjs'
+import { INTENT_PROMPT, WatchMatcher, describeReport, labelEs, parseIntent, visibleIn } from './orchestrator.mjs'
 
 const HOST = process.env.HOST || '127.0.0.1'
 // 8787 (spec) es de otro proyecto en este host (longtail): neuralOS usa 8797. Público vía Tailscale Funnel → 8797.
@@ -16,6 +16,7 @@ const OLLAMA_URL = (process.env.OLLAMA_URL || 'http://100.116.98.70:11434').repl
 const MODEL = process.env.OLLAMA_MODEL || 'qwen3.5:2b'
 if (/qwen3\.5:4b/.test(MODEL)) throw new Error('qwen3.5:4b no: la Mac no lo banca. Usá qwen3.5:2b.')
 const OFFLINE_MS = 15_000 // heartbeat del APK cada 5 s
+const NO_SIGNAL_MS = 10_000 // reportes ~1/s: 10 s sin reporte = sin señal
 const DATA = join(dirname(fileURLToPath(import.meta.url)), 'data')
 const db = openDb(process.env.NEURALOS_DB || join(DATA, 'neuralos.db'))
 
@@ -61,7 +62,11 @@ const BOT = { id: 'neuralos', name: 'neuralos', avatar: '🧠', kind: 'bot', sta
 
 function nodeMember(n) {
   const alive = n.seen && now() - n.seen < OFFLINE_MS
-  return { id: n.name, name: n.device || n.name, avatar: n.avatar, kind: 'node', status: alive ? (n.observing ? 'looking' : 'online') : 'offline', battery: n.battery ?? null, last_seen: n.seen || 0 }
+  // Vivo (heartbeat) pero sin reportes en NO_SIGNAL_MS → 'stale' ("sin señal").
+  const r = reports.get(n.name)
+  const lastReport = r?.received_ms ?? 0
+  const stale = alive && now() - Math.max(lastReport, n.registered_at ?? 0) > NO_SIGNAL_MS
+  return { id: n.name, name: n.device || n.name, avatar: n.avatar, kind: 'node', status: !alive ? 'offline' : stale ? 'stale' : n.observing ? 'looking' : 'online', battery: n.battery ?? null, last_seen: n.seen || 0, last_report: lastReport || null }
 }
 
 function members() {
@@ -83,6 +88,7 @@ function registerNode(node_id, device) {
   }
   n.device = device
   n.token = randomBytes(32).toString('base64url')
+  n.registered_at = now() // gracia de 10 s antes de marcar 'sin señal'
   n.seen = now()
   db.nodeSeen(node_id, device, n.seen, false)
   db.logEvent(env('node.register', { node_id, name: n.name, device }))
@@ -188,14 +194,11 @@ const mentions = (t) => [...t.matchAll(/@(\w+)/g)].map((x) => x[1])
 
 /* ───────── Ollama ───────── */
 
-/** System prompt por hilo: instrucciones + resumen corto del estado (nodos, reportes, vigilancias de ESTE hilo). */
+/** System prompt por hilo: rol de coordinador + resumen corto del estado (nodos, reportes, vigilancias de ESTE hilo). */
 function systemPrompt(thread_id) {
   const zones = Object.fromEntries(Object.entries(MAP_CONFIG.cameras).map(([c, v]) => [c, v.sees.map((x) => MAP_CONFIG.zones[x.zone]).join(' y ')]))
-  const state = stateSummary({ nodes: members().filter((m) => m.kind === 'node'), reports: Object.fromEntries(reports), watches: db.watches(), thread_id, now: now(), zones })
-  return `Sos neuralos, el bot de neuralOS: celulares viejos como cámaras en una red local sin internet.
-Respondé en español rioplatense (voseo), en 1 o 2 oraciones. Usá el historial de esta conversación y estos datos; si no sabés, decilo.
-Estado ahora:
-${state}`
+  const nodes = nodeList()
+  return coordinatorPrompt(nodes.map((n) => n.name), stateSummary({ nodes, reports: Object.fromEntries(reports), watches: db.watches(), thread_id, now: now(), zones }))
 }
 
 /** Respuesta de neuralos con Ollama (streaming). `extra`: contexto extra al system prompt; `fallback`: texto si Ollama falla. */
@@ -298,7 +301,7 @@ async function llmIntent(text) {
 async function handleBot(thread_id, text) {
   const msg = pending(thread_id)
   const t0 = now()
-  const it = await parseIntent(text, llmIntent, 5000)
+  const it = await parseIntent(text, llmIntent, 5000, { hasNodes: nodeList().some((c) => c.status !== 'offline') })
   console.log(`[intent] ${it.intent} ${it.label ?? '-'} (${it.source}, ${now() - t0} ms) ← ${JSON.stringify(text.slice(0, 80))}`)
   db.logEvent(env('intent', { thread_id, text, ...it, ms: now() - t0 }, { thread_id }))
   if (it.intent === 'watch') return createWatch(thread_id, it.label, msg)
@@ -308,23 +311,31 @@ async function handleBot(thread_id, text) {
 
 const nodeList = () => members().filter((m) => m.kind === 'node')
 
-async function createWatch(thread_id, lbl, msg) {
-  const w = db.addWatch({ watch_id: uid('w'), thread_id, label: lbl, label_es: labelEs(lbl), node_id: null, created_ts: now() })
-  db.logEvent(env('watch.create', w, { thread_id }))
-  broadcast(env('watch.update', w, { thread_id }))
+/** Crea (o reutiliza) la vigilancia y la muestra en el hilo. `msg`: 'pensando…' a reemplazar; `auto`: vino de una búsqueda. */
+async function createWatch(thread_id, lbl, msg = null, { auto = false } = {}) {
+  let w = db.watches().find((x) => x.thread_id === thread_id && x.label === lbl && x.state === 'active')
+  const isNew = !w
+  if (!w) {
+    w = db.addWatch({ watch_id: uid('w'), thread_id, label: lbl, label_es: labelEs(lbl), node_id: null, created_ts: now() })
+    db.logEvent(env('watch.create', w, { thread_id }))
+    broadcast(env('watch.update', w, { thread_id }))
+  }
   label(thread_id, 'buscando')
   const cams = nodeList()
-  if (!cams.length) return say(thread_id, 'neuralos', `No hay cámaras registradas todavía. Dejo activa la vigilancia de '${lbl}' y te aviso cuando una la vea.`, { watch_id: w.watch_id }, msg.message_id)
-  let first = true
-  for (const c of cams) {
-    say(thread_id, 'neuralos', `vigilá '${lbl}'`, { to: c.id, watch_id: w.watch_id }, first ? msg.message_id : undefined)
-    first = false
-    await sleep(350)
-    if (c.status === 'offline') say(thread_id, 'neuralos', `${c.name} está offline: la vigilancia queda activa y arranca cuando vuelva a reportar.`, { watch_id: w.watch_id })
-    else say(thread_id, c.id, `ok, vigilando ${lbl}`, { to: 'neuralos', watch_id: w.watch_id })
-  }
+  const es = labelEs(lbl)
+  if (!cams.length) return say(thread_id, 'neuralos', `No hay cámaras registradas todavía. Dejo activa la vigilancia de '${lbl}' y te aviso cuando una la vea.`, { watch_id: w.watch_id }, msg?.message_id)
+  let replace = msg?.message_id
+  if (isNew)
+    for (const c of cams) {
+      say(thread_id, 'neuralos', `vigilá '${lbl}'`, { to: c.id, watch_id: w.watch_id }, replace)
+      replace = undefined
+      await sleep(350)
+      if (c.status === 'offline') say(thread_id, 'neuralos', `${c.name} está offline: la vigilancia queda activa y arranca cuando vuelva a reportar.`, { watch_id: w.watch_id })
+      else say(thread_id, c.id, `ok, vigilando ${lbl}`, { to: 'neuralos', watch_id: w.watch_id })
+    }
   await sleep(250)
-  say(thread_id, 'neuralos', `Listo: te aviso acá cuando vea ${labelEs(lbl)} (${lbl}, ≥ 50% en 2 reportes seguidos).`, { watch_id: w.watch_id })
+  const txt = auto ? `No veo ${es} ahora. Te aviso acá cuando aparezca.` : isNew ? `Listo: te aviso acá cuando vea ${es} (${lbl}, ≥ 50% en 2 reportes seguidos).` : `Ya estoy vigilando ${es}: te aviso acá cuando aparezca.`
+  say(thread_id, 'neuralos', txt, { watch_id: w.watch_id }, replace)
 }
 
 async function askNodes(thread_id, question, lbl, msg) {
@@ -339,6 +350,28 @@ async function askNodes(thread_id, question, lbl, msg) {
     const d = describeReport(reports.get(c.id), now())
     say(thread_id, c.id, d.text, { to: 'neuralos', report_fresh: d.fresh })
     answers.push(`${c.name}${c.status === 'offline' ? ' (offline)' : ''}: ${d.text}`)
+  }
+  if (lbl) {
+    // Pregunta por un objeto: respuesta SOLO con reportes reales (sin Ollama); si no está a la vista, vigilancia.
+    const hits = cams.map((c) => ({ c, conf: visibleIn(reports.get(c.id), lbl, now()) })).filter((x) => x.conf != null)
+    const dead = cams.filter((c) => c.status === 'stale' || c.status === 'offline').map((c) => `${c.name} está ${c.status === 'offline' ? 'offline' : 'sin señal'}`)
+    await sleep(250)
+    if (hits.length) {
+      const where = hits.map((x) => `en la cámara del ${x.c.name} (${Math.round(x.conf * 100)}%)`).join(' y ')
+      label(thread_id, 'encontrado')
+      return say(thread_id, 'neuralos', `Sí: veo ${labelEs(lbl)} ${where}.`)
+    }
+    if (dead.length) say(thread_id, 'neuralos', `Ojo: ${dead.join(', ')} (sin reportes en los últimos 10 s), así que no puedo confirmar qué hay ahí.`)
+    return createWatch(thread_id, lbl, null, { auto: true })
+  }
+  const fresh = cams.filter((c) => describeReport(reports.get(c.id), now()).fresh)
+  if (!fresh.length) {
+    // Nadie reportó en 10 s: no hay nada que resumir, se dice tal cual (sin Ollama, sin inventar).
+    const why = cams.map((c) => {
+      const r = reports.get(c.id)
+      return `${c.name} está ${c.status === 'offline' ? 'offline' : 'sin señal'}${r ? ` (último reporte hace ${Math.round((now() - r.received_ms) / 1000)} s)` : ' (nunca reportó)'}`
+    })
+    return say(thread_id, 'neuralos', `${why.join('; ')}: no sé qué se ve ahora. Preguntame de nuevo cuando vuelva a reportar.`)
   }
   const seen = [...new Set(cams.flatMap((c) => (reports.get(c.id)?.objects ?? []).map((o) => o.label)).concat(lbl ? [lbl] : []))]
   const glossary = seen.map((l) => `${l} = ${labelEs(l)}`).join(', ')

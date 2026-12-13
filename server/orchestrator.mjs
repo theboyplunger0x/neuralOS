@@ -37,13 +37,19 @@ export function dictLabel(text) {
 const WATCH_RE = /\b(avisa(me)?|avisame|alerta(me)?|alertame|vigila|vigilá|vigilen|chequea si aparece|notifica(me)?)\b|\bcuando (veas|aparezca|haya|entre|pase|detectes)\b|\bsi (ves|aparece|entra|detectas)\b/
 const ASK_RE = /\b(que|qué) (ves|ven|hay|se ve|estas viendo|detectas)\b|\bhay (alguien|algo|gente|una?|alguna?|algun)\b|\b(ves|ven) (algo|alguien|a alguien|una?|algun)\b|\bque esta pasando\b|\bestado de las camaras\b/
 
-/** Parser sin Ollama: regex + diccionario. */
-export function fallbackIntent(text) {
+const SEARCH_RE = /\b(busco|buscando|buscar|busca|buscame|donde (esta|estan|quedo|quedaron|deje|puse)|perdi|no encuentro|encontra(me|s)?|ubica(me)?)\b/
+
+/**
+ * Parser sin Ollama: regex + diccionario. Se aplica ANTES que Ollama. Con algún nodo conectado, un mensaje
+ * que nombra un objeto COCO nunca es chat puro: es ask (preguntar al nodo; si no está a la vista, vigilancia).
+ */
+export function fallbackIntent(text, { hasNodes = false } = {}) {
   const t = norm(text)
   const label = dictLabel(text)
-  if (WATCH_RE.test(t)) return { intent: label ? 'watch' : 'chat', label, source: 'dict' }
-  if (ASK_RE.test(t)) return { intent: 'ask', label, source: 'dict' }
-  return { intent: 'chat', label: null, source: 'dict' }
+  if (WATCH_RE.test(t) && label) return { intent: 'watch', label, source: 'dict' }
+  if (SEARCH_RE.test(t) || ASK_RE.test(t)) return { intent: 'ask', label, source: 'dict' }
+  if (label && hasNodes) return { intent: 'ask', label, source: 'dict' }
+  return { intent: 'chat', label, source: 'dict' }
 }
 
 export const INTENT_PROMPT = `Clasificá el mensaje del usuario para un sistema de cámaras con detector COCO.
@@ -54,12 +60,12 @@ Respondé SOLO JSON: {"intent":"watch|ask|chat","label":"<etiqueta COCO en ingl�
 label: el objeto en inglés COCO (person, backpack, cell phone, cup, bottle, laptop, chair, ...). "alguien" = person.`
 
 /**
- * Intención con Ollama (`llm(text) → string JSON`) validada con el diccionario. Si Ollama falla, tarda
- * más de `timeoutMs` o devuelve basura, usa el diccionario.
+ * Intención: primero el diccionario (si decide watch/ask, no se llama a Ollama). Ollama solo para lo ambiguo
+ * (`llm(text) → string JSON`), validado contra COCO; si falla, tarda más de `timeoutMs` o devuelve basura → diccionario.
  */
-export async function parseIntent(text, llm, timeoutMs = 5000) {
-  const fb = fallbackIntent(text)
-  if (!llm) return fb
+export async function parseIntent(text, llm, timeoutMs = 5000, { hasNodes = false } = {}) {
+  const fb = fallbackIntent(text, { hasNodes })
+  if (fb.intent !== 'chat' || !llm) return fb
   let raw
   try {
     raw = await Promise.race([llm(text), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), timeoutMs))])
@@ -75,11 +81,18 @@ export async function parseIntent(text, llm, timeoutMs = 5000) {
   if (!j || !['watch', 'ask', 'chat'].includes(j.intent)) return fb
   let label = typeof j.label === 'string' ? j.label.toLowerCase().trim() : null
   if (label && !COCO.has(label)) label = dictLabel(label) // ej. "mochila" o "phone"
-  if (fb.label) label = fb.label // el diccionario manda si encontró algo explícito
+  if (fb.label) label = fb.label
   let intent = j.intent
-  if (fb.intent !== 'chat') intent = fb.intent // patrón explícito (avisame…/¿qué ves?) manda sobre Ollama
-  if (intent === 'watch' && !label) intent = fb.intent === 'ask' ? 'ask' : 'chat'
+  if (intent === 'watch' && !label) intent = 'chat'
+  if (intent === 'chat' && label && hasNodes) intent = 'ask'
   return { intent, label: label || null, source: 'ollama' }
+}
+
+/** ¿El último reporte (fresco) muestra el label con confianza suficiente? */
+export function visibleIn(r, label, nowMs, freshMs = 10_000) {
+  if (!r || nowMs - (r.received_ms ?? r.timestamp_ms) > freshMs) return null
+  const hits = r.objects.filter((o) => o.label === label && o.confidence >= MIN_CONF)
+  return hits.length ? Math.max(...hits.map((o) => o.confidence)) : null
 }
 
 export const MIN_CONF = 0.5
