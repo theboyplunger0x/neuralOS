@@ -1,9 +1,9 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { MockSource } from './data/mock'
+import { LocalModelSource } from './data/localModel'
 import type { ChatMessage, Member, Thread, ThreadLabel } from './data/protocol'
 import { useCoord, type LocalAction, type State } from './data/store'
 
-const source = new MockSource()
+const source = new LocalModelSource()
 const ME = 'fior'
 const PICKER = ['✅', '👀', '👍', '🔥', '❌']
 
@@ -289,6 +289,7 @@ function ThreadView({ t, s, dispatch, onSend, onMember }: { t: Thread; s: State;
   const end = useRef<HTMLDivElement>(null)
   const typing = s.typing[t.thread_id] ?? []
   const met = s.metrics[t.thread_id]
+  const notice = s.notices[t.thread_id]
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [t.messages.length, typing.length])
@@ -312,6 +313,11 @@ function ThreadView({ t, s, dispatch, onSend, onMember }: { t: Thread; s: State;
               <Message key={m.message_id} m={m} s={s} dispatch={dispatch} onMember={onMember} />
             ))}
           </div>
+          {notice && (
+            <div className="notice mono small" data-testid="notice">
+              <span className="dot looking" /> {notice}
+            </div>
+          )}
           {typing.length > 0 && (
             <div className="typing">
               <span className="typing-dots">

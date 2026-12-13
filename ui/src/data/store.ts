@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react'
-import type { ChatReaction, CoordEvent, DataSource, Member, Metrics, PlaceMap, Thread } from './protocol'
+import type { ChatReaction, SourceEvent as CoordEvent, DataSource, Member, Metrics, PlaceMap, Thread } from './protocol'
 
 export type State = {
   members: Record<string, Member>
@@ -9,9 +9,10 @@ export type State = {
   typing: Record<string, string[]> // thread_id → author_ids
   metrics: Record<string, Metrics> // thread_id → última métrica
   seen: string[] // dedupe de envelope.id (§5)
+  notices: Record<string, string> // thread_id → aviso local
 }
 
-const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [] }
+const initial: State = { members: {}, threads: [], map: null, reactions: {}, typing: {}, metrics: {}, seen: [], notices: {} }
 
 /** Acciones solo de la UI (el §9 no define reacciones ui → coord). */
 export type LocalAction = { type: 'local.reaction.toggle'; message_id: string; emoji: string; author_id: string }
@@ -44,8 +45,10 @@ function reduce(s: State, e: CoordEvent | LocalAction): State {
         const nt: Thread = { thread_id: m.thread_id, title: m.text, created_ts: e.ts, messages: [m] }
         return { ...s, threads: [...s.threads, nt] }
       }
-      if (t.messages.some((x) => x.message_id === m.message_id)) return s
-      return { ...s, threads: s.threads.map((x) => (x === t ? { ...x, messages: [...x.messages, m] } : x)) }
+      // Mismo message_id = actualización (streaming de tokens): se reemplaza.
+      const exists = t.messages.some((x) => x.message_id === m.message_id)
+      const messages = exists ? t.messages.map((x) => (x.message_id === m.message_id ? m : x)) : [...t.messages, m]
+      return { ...s, threads: s.threads.map((x) => (x === t ? { ...x, messages } : x)) }
     }
     case 'chat.typing': {
       const { thread_id, author_id, on } = e.payload
@@ -65,6 +68,8 @@ function reduce(s: State, e: CoordEvent | LocalAction): State {
       }
     case 'metrics':
       return e.thread_id ? { ...s, metrics: { ...s.metrics, [e.thread_id]: e.payload } } : s
+    case 'ui.notice':
+      return { ...s, notices: { ...s.notices, [e.payload.thread_id]: e.payload.text } }
     default:
       return s
   }

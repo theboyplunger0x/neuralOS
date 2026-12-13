@@ -171,3 +171,5 @@ kbd { font-family: var(--mono); font-size: 11px; padding: 0 4px; border-radius: 
   .metrics-inner { grid-template-columns: 1fr 1fr; }
   .metric.wide { grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--border); }
 }
+.notice { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 4px 40px; padding: 4px 10px; border: 1px solid rgba(255, 178, 36, .35); border-radius: 9999px; color: var(--amber); background: rgba(255, 178, 36, .06); }
+.msg-text { white-space: pre-wrap; }

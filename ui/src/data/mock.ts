@@ -2,12 +2,12 @@ import crop2 from '../assets/crop-cam2.svg?raw'
 import crop3 from '../assets/crop-cam3.svg?raw'
 import {
   envelope, uid,
-  type ChatMessage, type ChatPost, type CoordEvent, type DataSource, type Member, type MemberStatus, type PlaceMap,
+  type ChatMessage, type ChatPost, type SourceEvent as CoordEvent, type DataSource, type Member, type MemberStatus, type PlaceMap,
 } from './protocol'
 
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)))
-const CROP_CAM2 = b64(crop2)
-const CROP_CAM3 = b64(crop3)
+export const CROP_CAM2 = b64(crop2)
+export const CROP_CAM3 = b64(crop3)
 
 const now = Date.now()
 
@@ -30,7 +30,7 @@ export const MAP: PlaceMap = {
 
 type Step = { at: number; ev: CoordEvent }
 
-const msg = (thread_id: string, author_id: string, text: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+export const msg = (thread_id: string, author_id: string, text: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
   message_id: uid('m'),
   thread_id,
   author_id,
@@ -47,7 +47,7 @@ const node = (id: string, status: MemberStatus) => {
 }
 
 /** Guion del §9. `query` = "mochila verde". found=false → todos declinan. */
-function findFlow(th: string, query: string, found: boolean): Step[] {
+export function findFlow(th: string, query: string, found: boolean): Step[] {
   const task = uid('t')
   const s: Step[] = []
   const at = (t: number, ev: CoordEvent) => s.push({ at: t, ev })
@@ -105,24 +105,35 @@ function findFlow(th: string, query: string, found: boolean): Step[] {
   return s
 }
 
-function parseQuery(text: string): string {
+export function parseQuery(text: string): string {
   const m = text.match(/d[oó]nde est[aá]n?\s+(?:el|la|los|las|mi)?\s*([^?¿]+)/i)
   return (m?.[1] ?? text.replace(/@\w+/g, '')).replace(/[?¿.!]/g, '').trim() || 'objeto'
 }
 
 export class MockSource implements DataSource {
   readonly coordinatorUrl = 'ws://192.168.43.10:8787/ui'
-  private emit: (e: CoordEvent) => void = () => {}
-  private timers: number[] = []
+  protected emit: (e: CoordEvent) => void = () => {}
+  protected timers: number[] = []
 
   connect(onEvent: (e: CoordEvent) => void) {
-    this.emit = onEvent
-    onEvent(envelope('ui.snapshot', { members: MEMBERS, threads: [], map: MAP }))
+    this.emit = (e) => {
+      this.observe(e)
+      onEvent(e)
+    }
+    this.emit(envelope('ui.snapshot', { members: MEMBERS, threads: [], map: MAP }))
     // Historial: un hilo viejo sin resultado y el flujo completo del §9, aplicados al instante.
     this.seed('¿dónde está la botella azul?', false)
     this.seed('¿dónde está la mochila verde?', true)
-    return () => this.timers.forEach(clearTimeout)
+    return () => this.disconnect()
   }
+
+  protected disconnect() {
+    this.timers.forEach(clearTimeout)
+    this.timers = []
+  }
+
+  /** Hook para subclases que necesitan ver el estado (historial, miembros). */
+  protected observe(_e: CoordEvent) {}
 
   private seed(q: string, found: boolean) {
     const th = uid('th')
@@ -133,7 +144,11 @@ export class MockSource implements DataSource {
   post({ thread_id, text }: ChatPost) {
     const th = thread_id ?? uid('th')
     this.emit(envelope('chat.message', msg(th, 'fior', text), 'ui', th))
-    if (!/@neuralos\b/i.test(text)) return
+    if (/@neuralos\b/i.test(text)) this.respond(th, text)
+  }
+
+  /** Respuesta de @neuralos: acá, el guion del §9. */
+  protected respond(th: string, text: string) {
     const q = parseQuery(text)
     for (const { at, ev } of findFlow(th, q, /mochila/i.test(q))) {
       this.timers.push(window.setTimeout(() => this.emit(ev), at))

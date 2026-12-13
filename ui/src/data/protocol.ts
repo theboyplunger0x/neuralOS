@@ -84,12 +84,16 @@ export type CoordEvent =
   | Envelope<'thread.label', ThreadLabelMsg>
   | Envelope<'metrics', Metrics>
 
+/** Aviso local de la UI (no es parte del §9): p. ej. "modelo local offline, usando demo". */
+export type UiNotice = Envelope<'ui.notice', { thread_id: string; text: string }>
+export type SourceEvent = CoordEvent | UiNotice
+
 /**
  * Fuente de datos de la UI. Hoy: MockSource. Mañana: WsSource contra ws://<mac>:8787/ui
  * (abrir socket, JSON.parse de cada frame → onEvent, post → send(chat.post)).
  */
 export interface DataSource {
-  connect(onEvent: (e: CoordEvent) => void): () => void
+  connect(onEvent: (e: SourceEvent) => void): () => void
   post(p: ChatPost): void
   readonly coordinatorUrl: string
 }
@@ -97,11 +101,11 @@ export interface DataSource {
 let seq = 0
 export const uid = (p: string) => `${p}_${Date.now().toString(36)}${(seq++).toString(36)}`
 
-export function envelope<T extends CoordEvent['type']>(
+export function envelope<T extends SourceEvent['type']>(
   type: T,
-  payload: Extract<CoordEvent, { type: T }>['payload'],
+  payload: Extract<SourceEvent, { type: T }>['payload'],
   from = 'coord',
   thread_id?: string,
-): CoordEvent {
-  return { v: 1, type, id: uid('msg'), ts: Date.now(), from, thread_id, payload } as CoordEvent
+): SourceEvent {
+  return { v: 1, type, id: uid('msg'), ts: Date.now(), from, thread_id, payload } as SourceEvent
 }
