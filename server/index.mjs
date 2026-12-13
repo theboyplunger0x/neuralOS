@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { openDb } from './db.mjs'
+import { openTaskBoard } from './board.mjs'
 
 const HOST = process.env.HOST || '127.0.0.1'
 // 8787 (spec) es de otro proyecto en este host (longtail): neuralOS usa 8797. Público vía Tailscale Funnel → 8797.
@@ -16,6 +17,7 @@ if (/qwen3\.5:4b/.test(MODEL)) throw new Error('qwen3.5:4b no: la Mac no lo banc
 const OFFLINE_MS = 15_000 // heartbeat del APK cada 5 s
 const DATA = process.env.NEURAL_DATA_DIR || join(dirname(fileURLToPath(import.meta.url)), 'data')
 const db = openDb(join(DATA, 'neuralos.db'))
+const taskBoard = openTaskBoard(join(DATA, 'board'))
 
 const AVATARS = Array.from({length:8},(_,index)=>`robot:${index}`)
 /** Calibración del lugar (§7). Al UI solo se manda lo de cámaras registradas: vacío hasta que se registre un celu. */
@@ -138,7 +140,10 @@ function onUiMessage(raw) {
   broadcast(ev)
   // En el canal hace falta @neuralos; dentro de un hilo con neuralos, responde siempre.
   const withBot = prev && prev.some((x) => x.author_id === 'neuralos' || x.mentions.includes('neuralos'))
-  if (/@neuralos\b/i.test(text) || withBot) void reply(thread_id)
+  if (/@neuralos\b/i.test(text) || withBot) void reply(thread_id, text).catch(err => {
+    console.error('[board] task failed:', err.message)
+    broadcast(env('ui.notice', {thread_id, text:'Could not create the task. Try again.'}))
+  })
 }
 
 /** ui → coord `chat.react` { message_id, emoji }: alterna la reacción de Fior y la persiste. */
@@ -171,7 +176,8 @@ Cámaras:
 ${cams}`
 }
 
-async function reply(thread_id) {
+async function reply(thread_id, request) {
+  const task = await taskBoard.start(thread_id, uid('request'), request)
   const msg = { message_id: uid('m'), thread_id, author_id: 'neuralos', text: 'pensando…', mentions: [], attachments: [], meta: { pending: true } }
   broadcast(env('chat.message', msg, { thread_id }))
   const history = db.messages(thread_id).slice(-8).map((m) =>
@@ -217,12 +223,14 @@ async function reply(thread_id) {
       }
     }
     if (!text.trim()) throw new Error('respuesta vacía')
+    await task.complete(text.trim())
     const total = now() - t0
     persist(env('chat.message', { ...msg, text: text.trim(), mentions: mentions(text), meta: { latency_ms: total, ttft_ms: ttft } }, { thread_id }))
     broadcast(env('chat.message', { ...msg, text: text.trim(), mentions: mentions(text), meta: { latency_ms: total, ttft_ms: ttft } }, { thread_id }))
     console.log(`[ollama] ${MODEL} ttft=${ttft}ms total=${total}ms`)
   } catch (err) {
     const why = ctrl.signal.aborted ? String(ctrl.signal.reason?.message ?? ctrl.signal.reason) : String(err?.message ?? err)
+    await task.fail(why).catch(error => console.error('[board] could not record failure:', error.message))
     console.warn('[ollama] error:', why)
     const ev = env('chat.message', { ...msg, text: `No pude responder: ${why}${text ? `\n\n(parcial) ${text}` : ''}`, meta: { error: true } }, { thread_id })
     persist(ev)
@@ -264,6 +272,10 @@ const tokenOk = (n, header) => {
 
 const server = createServer((req, res) => {
   const path = (req.url || '').split('?')[0]
+  if (req.method === 'GET' && path === '/v1/board/tasks') {
+    void taskBoard.list().then(tasks=>send(res,200,{tasks})).catch(()=>send(res,503,{error:'Task board unavailable'}))
+    return
+  }
   if (req.method === 'GET' && path === '/v1/health') return send(res, 200, { orchestrator: 'Neural', protocol: 1 })
   if (req.method !== 'POST' || !path.startsWith('/v1/')) return send(res, 404, { error: 'Not found' })
   const size = Number(req.headers['content-length'] || 0)

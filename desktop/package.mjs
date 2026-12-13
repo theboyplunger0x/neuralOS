@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url'
 import {resolve,dirname} from 'node:path'
 const root = resolve(dirname(fileURLToPath(import.meta.url)),'..')
 const output = await packager({
-  dir:root, name:'Neural', appBundleId:'org.neural.desktop', executableName:'Neural',
+  dir:root, name:'Neural Board', appBundleId:'org.neural.desktop.board', executableName:'Neural Board',
   platform:'darwin', arch:'arm64', out:resolve(root,'output/desktop'), overwrite:true,
   icon:resolve(root,'desktop/icon.icns'), prune:true,
   ignore:[/^\/\.git(?:\/|$)/,/^\/\.gradle/,/^\/app(?:\/|$)/,/^\/gradle(?:\/|$)/,/^\/build(?:\/|$)/,/^\/output(?:\/|$)/,

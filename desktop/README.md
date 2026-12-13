@@ -41,3 +41,37 @@ Output: `output/desktop/Neural-darwin-arm64/Neural.app` (Apple Silicon). This is
 ## Checks performed
 
 The TypeScript production build, dependency audit and packaged startup were checked. The standalone app launched its coordinator, retained local conversation data and completed a streamed chat request through the desktop proxy and Ollama. Overview, themes and the connection dialog use the same live store. Physical phone report delivery still requires phones to connect to the desktop address.
+
+## Board desktop experiment
+
+Branch `codex/board-desktop` builds `Neural Board.app` with its own bundle ID,
+`Neural Board Desktop` application data, UI port 18778 and coordinator port 8798.
+The previous Neural desktop app and its data remain separate.
+
+The app uses pinned `@vercel/board` 0.80.0 with `backend-local` behind the existing
+coordinator, not the Vercel hosted backend. Each coordinator request creates a
+Board task, claims it for the Neural profile, stores its answer as a Board reply,
+and completes or fails the task. SQLite is under the coordinator data directory's
+`board/`. Existing chat history and APK reports retain their original protocol
+and storage; Board is the task ledger, not a replacement for every chat table.
+
+`GET /v1/board/tasks` exposes the latest 50 task summaries to the local UI.
+No generic Board write API or inspector is mounted. The coordinator's trusted-LAN
+access model still applies; do not expose it to the public internet.
+
+This version executes tasks on the coordinator. It does not yet dispatch claimed
+tasks to Android, elect a coordinator, or automatically resume interrupted model
+calls after restart. Claims expire after five minutes; a recovery worker remains
+future work. Active calls have a shorter inference timeout.
+
+Install dependencies from the repository root with `npm install --legacy-peer-deps`
+and build with `npm run package:mac`. An override updates the transitive
+`@vercel/cli-config` Zod dependency to 4.6.6; the dependency audit is clean.
+Run `node --test server/board.test.mjs` for persistence, failure recording,
+concurrent claim and stale-owner checks. The packaged app was also tested by
+sending a chat request and verifying its completed task through the UI and API.
+
+Typography: body 15px, message text 16px, larger navigation targets, a wider
+sidebar/content column and stronger contrast for secondary labels.
+
+Board is Apache-2.0 licensed: https://github.com/vercel/board

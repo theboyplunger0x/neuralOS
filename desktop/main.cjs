@@ -3,14 +3,14 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const proxy = require('http-proxy').createProxyServer({target:'http://127.0.0.1:8797', ws:true});
-const backend = 'http://127.0.0.1:8797';
+const proxy = require('http-proxy').createProxyServer({target:'http://127.0.0.1:8798', ws:true});
+const backend = 'http://127.0.0.1:8798';
 let mainWindow, webServer, child, quitting = false;
 const root = path.join(__dirname, '..');
 const publicDir = path.join(root, 'ui', 'dist');
-const port = Number(process.env.NEURAL_DESKTOP_PORT || 18777);
-app.setName('Neural');
-app.setPath('userData',path.join(app.getPath('appData'),'Neural Desktop'));
+const port = Number(process.env.NEURAL_DESKTOP_PORT || 18778);
+app.setName('Neural Board');
+app.setPath('userData',path.join(app.getPath('appData'),'Neural Board Desktop'));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if(mainWindow) { if(mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
@@ -34,7 +34,7 @@ async function start() {
     }
     child = utilityProcess.fork(path.join(root,'server','index.mjs'), [], {
       serviceName:'Neural Coordinator', stdio:'pipe',
-      env:{...process.env, HOST:'127.0.0.1', PORT:'8797',
+      env:{...process.env, HOST:'127.0.0.1', PORT:'8798',
         NEURAL_DATA_DIR:path.join(app.getPath('userData'),'coordinator'),
         OLLAMA_URL:process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
         OLLAMA_MODEL:process.env.OLLAMA_MODEL || 'qwen3.5:2b'}
@@ -44,7 +44,7 @@ async function start() {
     child.on('exit',code => { child = null; if(!quitting && code) console.error('Coordinator exited:',code); });
     let ready = false;
     for(let i=0;i<60;i++) { if(await healthy()) { ready=true; break; } await new Promise(resolve=>setTimeout(resolve,250)); }
-    if(!ready) throw new Error('The local coordinator did not start. Check port 8797 and the application logs.');
+    if(!ready) throw new Error('The local coordinator did not start. Check port 8798 and the application logs.');
   }
   proxy.on('error',(_error,_request,response) => {
     if(response?.writeHead) { response.writeHead(502,{'Content-Type':'text/plain'}); response.end('Coordinator unavailable'); }

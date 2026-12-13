@@ -266,6 +266,37 @@ function MemberView({ m, s, onThread }: { m: Member; s: State; onThread: (id: st
   )
 }
 
+type BoardTask = {id:string;thread_id:string;text:string;state:string;result:string|null;reason:string|null}
+function useBoardTasks() {
+  const [tasks,setTasks] = useState<BoardTask[]>([])
+  const [unavailable,setUnavailable] = useState(false)
+  useEffect(()=>{
+    const abort = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    const refresh = async()=>{
+      try {
+        const response = await fetch('/v1/board/tasks',{signal:abort.signal})
+        if(!response.ok) throw new Error('Task board unavailable')
+        const data = await response.json()
+        setTasks(data.tasks)
+        setUnavailable(false)
+      } catch { if(!abort.signal.aborted) setUnavailable(true) }
+      if(!abort.signal.aborted) timer=setTimeout(refresh,1500)
+    }
+    void refresh()
+    return ()=>{abort.abort();clearTimeout(timer)}
+  },[])
+  return {tasks,unavailable}
+}
+function TaskStatus({threadId}: {threadId:string}) {
+  const {tasks,unavailable} = useBoardTasks()
+  const task = tasks.filter(t=>t.thread_id===threadId).at(-1)
+  if(unavailable) return <div className="col board-task-state" role="status">Task status unavailable</div>
+  if(!task) return null
+  const labels: Record<string,string> = {ready:'Waiting',claimed:'Neural is working',completed:'Completed',failed:'Failed',waiting:'Waiting',blocked:'Needs attention',canceled:'Canceled'}
+  return <div className="col board-task-state" data-state={task.state} role="status">{labels[task.state]??task.state}</div>
+}
+
 function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (t: string) => void; onMember: (id: string) => void }) {
   const end = useRef<HTMLDivElement>(null)
   const typing = s.typing[t.thread_id] ?? []
@@ -287,6 +318,7 @@ function ThreadView({ t, s, onSend, onMember }: { t: Thread; s: State; onSend: (
           </span>
         </div>
       </header>
+      <TaskStatus threadId={t.thread_id}/>
       {met && <MetricsStrip met={met} />}
       <div className="scroll">
         <div className="col">
