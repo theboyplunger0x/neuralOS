@@ -207,8 +207,8 @@ function Sidebar({ s, threads, sel, onSelect, onNewThread }: { s: State; threads
                 {m.kind !== 'node' && <span className="badge subtle">{m.kind === 'bot' ? 'bot' : 'humano'}</span>}
               </span>
               <span className={`member-status ${m.status}`}>
-                {m.status === 'looking' ? 'mirando…' : m.status}
-                {s.reports[m.id] && m.status !== 'offline' && <span className="dets"> · {labelsOf(s.reports[m.id]) || 'nada'}</span>}
+                {statusText(m)}
+                {s.reports[m.id] && m.status !== 'offline' && m.status !== 'stale' && <span className="dets"> · {labelsOf(s.reports[m.id]) || 'nada'}</span>}
               </span>
             </span>
             {m.battery != null && <Battery v={m.battery} />}
@@ -239,6 +239,13 @@ function Sidebar({ s, threads, sel, onSelect, onNewThread }: { s: State; threads
     </aside>
   )
 }
+
+const statusText = (m: Member) =>
+  m.status === 'looking'
+    ? 'mirando…'
+    : m.status === 'stale'
+      ? `sin señal${m.last_report ? ` · último reporte hace ${Math.max(0, Math.round((Date.now() - m.last_report) / 1000))} s` : ''}`
+      : m.status
 
 const titleOf = (t: Thread) => t.title || 'Nuevo hilo'
 
@@ -298,7 +305,7 @@ function MemberView({ m, s, onThread }: { m: Member; s: State; onThread: (id: st
             <div>
               <h1>{m.name}</h1>
               <p className="muted">
-                {m.kind === 'node' ? 'cámara (nodo)' : m.kind === 'bot' ? 'bot coordinador' : 'humano'} · {m.status} · visto {time(m.last_seen)}
+                {m.kind === 'node' ? 'cámara (nodo)' : m.kind === 'bot' ? 'bot coordinador' : 'humano'} · {statusText(m)} · visto {time(m.last_seen)}
               </p>
             </div>
             {m.battery != null && <Battery v={m.battery} />}

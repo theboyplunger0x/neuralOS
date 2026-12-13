@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseIntent, fallbackIntent, dictLabel, WatchMatcher, describeReport } from '../orchestrator.mjs'
+import { parseIntent, fallbackIntent, dictLabel, WatchMatcher, describeReport, visibleIn } from '../orchestrator.mjs'
 
 test('diccionario es→COCO', () => {
   assert.equal(dictLabel('avisame cuando veas una mochila'), 'backpack')
@@ -21,9 +21,23 @@ test('fallback sin Ollama', async () => {
   assert.equal(fallbackIntent('avisame cuando pase algo').intent, 'chat') // watch sin objeto → chat
 })
 
+test('buscar / dónde está / ¿ves…? con nodos conectados → ask con label (prueba real fx-server)', async () => {
+  const never = async () => { throw new Error('no debería llamar a Ollama') }
+  const o = { hasNodes: true }
+  assert.deepEqual(await parseIntent('holaa, estoy buscando mi taza de cafe', never, 5000, o), { intent: 'ask', label: 'cup', source: 'dict' })
+  assert.deepEqual(await parseIntent('estoy buscando mi taza', never, 5000, o), { intent: 'ask', label: 'cup', source: 'dict' })
+  assert.deepEqual(await parseIntent('dónde está mi mochila', never, 5000, o), { intent: 'ask', label: 'backpack', source: 'dict' })
+  assert.deepEqual(await parseIntent('ves un celular?', never, 5000, o), { intent: 'ask', label: 'cell phone', source: 'dict' })
+  assert.deepEqual(await parseIntent('mi botella', never, 5000, o), { intent: 'ask', label: 'bottle', source: 'dict' }) // objeto + nodos ≠ chat
+  assert.equal((await parseIntent('mi botella', null)).intent, 'chat') // sin nodos sí puede ser chat
+  const chat = async () => '{"intent":"chat","label":"cup"}'
+  assert.equal((await parseIntent('che, lo del cafecito', chat, 5000, o)).intent, 'ask') // Ollama con label + nodos ≠ chat
+})
+
 test('Ollama válido, con basura, lento o con label no COCO', async () => {
   const ok = async () => '{"intent":"watch","label":"backpack"}'
-  assert.deepEqual(await parseIntent('avisame cuando veas una mochila', ok), { intent: 'watch', label: 'backpack', source: 'ollama' })
+  assert.deepEqual(await parseIntent('avisame cuando veas una mochila', ok), { intent: 'watch', label: 'backpack', source: 'dict' }) // diccionario antes que Ollama
+  assert.equal((await parseIntent('guardá esto en memoria', async () => '{"intent":"chat","label":null}')).source, 'ollama') // ambiguo → Ollama
   const es = async () => ({ intent: 'watch', label: 'taza' }) // label en español → diccionario
   assert.equal((await parseIntent('vigilá eso', es)).label, 'cup')
   const junk = async () => 'no es json'
@@ -74,4 +88,12 @@ test('respuesta del nodo a "¿qué ves?"', () => {
   assert.equal(describeReport(r, 25_000).fresh, false)
   assert.match(describeReport(r, 25_000).text, /últimos 10 s/)
   assert.equal(describeReport(null, 0).fresh, false)
+})
+
+test('visibleIn: solo reportes frescos con conf ≥ 0.5', () => {
+  const r = { received_ms: 10_000, objects: [det('cup', 0.7), det('bottle', 0.3)] }
+  assert.equal(visibleIn(r, 'cup', 12_000), 0.7)
+  assert.equal(visibleIn(r, 'bottle', 12_000), null)
+  assert.equal(visibleIn(r, 'cup', 25_000), null) // viejo: sin señal
+  assert.equal(visibleIn(null, 'cup', 0), null)
 })
