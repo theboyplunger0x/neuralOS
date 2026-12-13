@@ -70,3 +70,20 @@ Heartbeat and report requests use `Authorization: Bearer <session_token>`. Each 
 - Detector documentation: https://developers.google.com/edge/litert/libraries/task_library/object_detector
 - Reference image (test-only): https://developers.google.com/static/edge/litert/libraries/task_library/images/dogs.jpg, from that documentation. Google Developers content attribution and licensing: https://developers.google.com/terms/site-policies . The test fixture is not packaged in the application APK.
 - TensorFlow source license: https://github.com/tensorflow/tensorflow/blob/master/LICENSE . AndroidX libraries use Apache-2.0. This project does not claim authorship of the model, runtime or third-party libraries.
+
+## A02 model-opening diagnostics
+
+Version 0.5.3 (code 8) adds an on-device diagnostic report accessible from model
+setup or Device settings. It records interrupted initialization before entering
+the native detector; on the next launch it avoids automatically repeating that
+initialization and offers the report. Android 11+ exit history can identify Java
+crashes, native crashes and low-memory termination where Android recorded them.
+Older Android versions still report ABI, heap and available memory. Caught model
+initialization errors, including Java out-of-memory errors, are recorded locally.
+The owner explicitly chooses Share; no diagnostic upload happens automatically.
+
+This is a diagnostic build, not a confirmed fix for the A02 crash. Build and lint
+passed; reproducing the physical A02 failure and reading its report remain pending.
+Install over the existing same-signature APK to retain its downloaded model and
+node identity. If the installed APK uses another signing key, do not uninstall it
+to force this update; first arrange a build signed by that key.

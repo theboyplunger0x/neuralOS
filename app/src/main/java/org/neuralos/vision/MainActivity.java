@@ -65,6 +65,7 @@ public final class MainActivity extends ComponentActivity {
     private ImageAnalysis analysis;
     private CoordinatorClient coordinator;
     private ModelStore models;
+    private ModelDiagnostics diagnostics;
     private UpdateController updates;
     private ScheduledFuture<?> heartbeat;
     private String nodeId, deviceName;
@@ -79,6 +80,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        diagnostics = new ModelDiagnostics(this);
         models = new ModelStore(this);
         updates = new UpdateController(this);
         nodeId = getPreferences(MODE_PRIVATE).getString("node_id", null);
@@ -105,6 +107,7 @@ public final class MainActivity extends ComponentActivity {
         setupComplete = getPreferences(MODE_PRIVATE).getBoolean("setup_complete", false);
         if (setupComplete) { showHome(false); restoreSession(); }
         else showName(false);
+        if (diagnostics.interrupted()) main.execute(() -> { if (!destroyed) diagnostics.show(); });
     }
     private LinearLayout newPage(int next, boolean slide) {
         screen = next;
@@ -173,6 +176,10 @@ public final class MainActivity extends ComponentActivity {
         target.addView(name, new LinearLayout.LayoutParams(-1, dp(56)));
         state = text("", 13, MUTED);
         target.addView(state);
+        TextView diagnose = text("Diagnostics", 13, MUTED);
+        diagnose.setPadding(0, dp(12), 0, dp(12));
+        diagnose.setOnClickListener(v -> diagnostics.show());
+        target.addView(diagnose);
         spacer(target, 1.3f);
         Button next = button("Continue");
         next.setOnClickListener(v -> {
@@ -263,7 +270,8 @@ public final class MainActivity extends ComponentActivity {
     }
     private void deviceSettings() {
         new android.app.AlertDialog.Builder(this).setTitle(deviceName)
-            .setItems(new String[]{"Device name", "Orchestrator", "Updates"}, (dialog, item) -> {
+            .setItems(new String[]{"Device name", "Orchestrator", "Updates", "Diagnostics"}, (dialog, item) -> {
+                if (item == 3) { diagnostics.show(); return; }
                 if (item == 2) { updates.show(); return; }
                 if (item == 1) { showConnect(false); return; }
                 EditText name = input(deviceName, "Device name");
@@ -287,9 +295,10 @@ public final class MainActivity extends ComponentActivity {
         int current = operation;
         inference.execute(() -> {
             try {
-                if (models.installed()) prepareModelOnWorker(current);
+                if (!diagnostics.interrupted() && models.installed()) prepareModelOnWorker(current);
                 else main.execute(() -> { if (!destroyed && current == operation && screen == HOME) showModel(false); });
-            } catch (Exception | LinkageError error) {
+            } catch (Exception | LinkageError | OutOfMemoryError error) {
+                diagnostics.failed(error);
                 main.execute(() -> { if (!destroyed && current == operation && screen == HOME) showModel(false); });
             }
         });
@@ -403,14 +412,14 @@ public final class MainActivity extends ComponentActivity {
                     }
                 }), () -> destroyed || operation != current);
                 if (!destroyed && current == operation) prepareModelOnWorker(current);
-            } catch (Exception | LinkageError error) { modelFailed(current); }
+            } catch (Exception | LinkageError | OutOfMemoryError error) { diagnostics.failed(error); modelFailed(current); }
         });
     }
     private void prepareModel(int current) {
         if (screen != SETUP_MODEL) return;
         action.setEnabled(false); action.setText("Opening model…");
         inference.execute(() -> {
-            try { prepareModelOnWorker(current); } catch (Exception | LinkageError error) { modelFailed(current); }
+            try { prepareModelOnWorker(current); } catch (Exception | LinkageError | OutOfMemoryError error) { diagnostics.failed(error); modelFailed(current); }
         });
     }
     private void prepareModelOnWorker(int current) throws Exception {
@@ -418,7 +427,9 @@ public final class MainActivity extends ComponentActivity {
         if (detector == null) {
             ObjectDetector.ObjectDetectorOptions options = ObjectDetector.ObjectDetectorOptions.builder()
                 .setBaseOptions(BaseOptions.builder().setNumThreads(2).build()).setScoreThreshold(.45f).setMaxResults(6).build();
+            diagnostics.opening();
             detector = ObjectDetector.createFromFileAndOptions(models.file(), options);
+            diagnostics.opened();
         }
         main.execute(() -> {
             if (destroyed || current != operation) return;
@@ -430,7 +441,7 @@ public final class MainActivity extends ComponentActivity {
     private void modelFailed(int current) {
         main.execute(() -> {
             if (destroyed || current != operation || screen != SETUP_MODEL) return;
-            state.setText("Download or model unavailable. Try again.");
+            state.setText("Model could not open. Check Diagnostics in device settings.");
             action.setText("Retry"); action.setEnabled(true);
         });
     }
